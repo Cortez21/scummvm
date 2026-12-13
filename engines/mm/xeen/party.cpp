@@ -71,6 +71,7 @@ void Roster::synchronize(Common::Serializer &s) {
 Treasure::Treasure() {
 	_hasItems = false;
 	_gold = _gems = 0;
+	Common::fill(&_experience[0], &_experience[MAX_ACTIVE_PARTY], 0);
 
 	_categories[0] = &_weapons[0];
 	_categories[1] = &_armor[0];
@@ -91,6 +92,7 @@ void Treasure::reset() {
 	clear();
 	_hasItems = false;
 	_gold = _gems = 0;
+	Common::fill(&_experience[0], &_experience[MAX_ACTIVE_PARTY], 0);
 }
 
 /*------------------------------------------------------------------------*/
@@ -696,6 +698,36 @@ void Party::moveToRunLocation() {
 	_mazePosition = _vm->_map->mazeData()._runPosition;
 }
 
+Common::String Party::getTreasureText() const {
+	// XeenDS: also tell the experience each member got for the fight (a
+	// range when it differs: below level 15 it is doubled). The original
+	// text has a blank line under its heading: it goes there.
+	uint lo = 0, hi = 0;
+	for (uint idx = 0; idx < _activeParty.size() && idx < MAX_ACTIVE_PARTY; ++idx) {
+		const uint exp = _treasure._experience[idx];
+		if (!exp)
+			continue;
+		lo = lo ? MIN(lo, exp) : exp;
+		hi = MAX(hi, exp);
+	}
+	if (!hi || g_vm->getLanguage() != Common::EN_ANY)
+		return Common::String::format(Res.PARTY_FOUND, _treasure._gold, _treasure._gems);
+	const bool loot = _treasure._hasItems || _treasure._gold || _treasure._gems;
+
+	const Common::String amount = lo == hi ? Common::String::format("%u", hi) :
+		Common::String::format("%u-%u", lo, hi);
+	const char *const label = lo == hi ? "XP each" : "XP";
+	// Large amounts get the label on a line of their own (the window is narrow)
+	const Common::String xp = amount.size() + 1 + strlen(label) <= 11 ?
+		amount + " " + label : amount + "\n" + label;
+	if (!loot)
+		return Common::String::format("\x3""cThe Party Gained:\n\x3r\t000%s", xp.c_str());
+	return Common::String::format("\x3""cThe Party Found:\n"
+		"\x3r\t000%s\n"
+		"%u Gold\n"
+		"%u Gems", xp.c_str(), _treasure._gold, _treasure._gems);
+}
+
 void Party::giveTreasure() {
 	Combat &combat = *_vm->_combat;
 	EventsManager &events = *_vm->_events;
@@ -705,8 +737,18 @@ void Party::giveTreasure() {
 	Windows &windows = *_vm->_windows;
 	Window &w = windows[10];
 
-	if (!_treasure._hasItems && !_treasure._gold && !_treasure._gems)
-		return;
+	if (!_treasure._hasItems && !_treasure._gold && !_treasure._gems) {
+		// XeenDS: a fight without loot shows no message, unless its experience
+		// is to be reported; otherwise that is forgotten
+		bool hasXp = false;
+		for (int idx = 0; idx < MAX_ACTIVE_PARTY && !hasXp; ++idx)
+			hasXp = _treasure._experience[idx] != 0;
+		if (!hasXp || !g_vm->_extOptions._battleXp || g_vm->getLanguage() != Common::EN_ANY) {
+			if (!combat.areMonstersPresent())
+				Common::fill(&_treasure._experience[0], &_treasure._experience[MAX_ACTIVE_PARTY], 0);
+			return;
+		}
+	}
 
 	bool monstersPresent = combat.areMonstersPresent();
 	if (_vm->_mode != MODE_SCRIPT_IN_PROGRESS && monstersPresent)
@@ -725,13 +767,15 @@ void Party::giveTreasure() {
 #ifdef USE_TTS
 	_vm->stopTextToSpeech();
 #endif
-	w.writeString(Common::String::format(Res.PARTY_FOUND, _treasure._gold, _treasure._gems));
+	w.writeString(getTreasureText());
 	w.update();
+	Common::fill(&_treasure._experience[0], &_treasure._experience[MAX_ACTIVE_PARTY], 0);
 
 	if (_vm->_mode != MODE_COMBAT)
 		_vm->_mode = MODE_7;
 
-	if (arePacksFull())
+	// XeenDS: not for a message about experience alone
+	if ((_treasure._hasItems || _treasure._gold || _treasure._gems) && arePacksFull())
 		ErrorScroll::show(_vm, Res.BACKPACKS_FULL_PRESS_KEY, WT_NONFREEZED_WAIT);
 
 	for (int categoryNum = 0; categoryNum < NUM_ITEM_CATEGORIES; ++categoryNum) {

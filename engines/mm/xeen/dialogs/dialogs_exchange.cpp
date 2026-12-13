@@ -22,6 +22,7 @@
 #include "mm/xeen/dialogs/dialogs_exchange.h"
 #include "mm/xeen/resources.h"
 #include "mm/xeen/xeen.h"
+#include "mm/xeen/dual_screen.h"
 
 namespace MM {
 namespace Xeen {
@@ -70,6 +71,17 @@ void ExchangeDialog::execute(Character *&c, int &charIndex) {
 
 void ExchangeDialog::loadButtons() {
 	_iconSprites.load("esc.icn");
+	if (_vm->_dualScreen && _vm->_dualScreen->isEnabled()) {
+		// XeenDS: the Esc button's height reached into the portraits, and the
+		// 1-4 buttons do nothing here; the portraits pick the character
+		// instead (stylus or D-pad + A)
+		addButton(Common::Rect(225, 120, 249, 140), Common::KEYCODE_ESCAPE, &_iconSprites);
+		Party &party = *_vm->_party;
+		for (uint idx = 0; idx < party._activeParty.size(); ++idx)
+			addButton(Common::Rect(Res.CHAR_FACES_X[idx], 150, Res.CHAR_FACES_X[idx] + 32, 182),
+				Common::KEYCODE_F1 + idx);
+		return;
+	}
 	addButton(Common::Rect(225, 120, 249, 245), Common::KEYCODE_ESCAPE, &_iconSprites);
 	addButton(Common::Rect(16, 16, 48, 48), Common::KEYCODE_1);
 	addButton(Common::Rect(117, 16, 149, 48), Common::KEYCODE_2);

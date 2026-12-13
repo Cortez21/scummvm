@@ -22,11 +22,32 @@
 #include "mm/xeen/dialogs/dialogs_items.h"
 #include "mm/xeen/dialogs/dialogs_query.h"
 #include "mm/xeen/dialogs/dialogs_quests.h"
+#include "mm/xeen/dual_screen.h"
 #include "mm/xeen/resources.h"
 #include "mm/xeen/xeen.h"
 
 namespace MM {
 namespace Xeen {
+
+/*
+ * XeenDS: on two 256-pixel wide screens the dialog is laid out to fit one
+ * screen. The four category buttons become tabs in the list's heading (L/R
+ * also switch them) and only the five action buttons stay below the list.
+ */
+static const int kCompactWidth = 256;
+static const int COMPACT_TAB_X[NUM_ITEM_CATEGORIES] = { 0, 40, 84, 128 };	// text tabs
+static const int COMPACT_TAB_W[NUM_ITEM_CATEGORIES] = { 32, 36, 36, 30 };
+static const char *const COMPACT_TAB_NAMES[NUM_ITEM_CATEGORIES][2] = {
+	// hotkey letter shown highlighted, as in the original labels
+	{ "\f37W\fdeap", "Weap" }, { "\f37A\fdrmor", "Armor" },
+	{ "A\f37c\fdces", "Acces" }, { "\f37M\fdisc", "Misc" }
+};
+static const int COMPACT_BUTTON_X[5] = { 16, 64, 112, 160, 208 };
+static const char *const COMPACT_ITEMS_TEXT1 =
+	"\r\x2\x3""c\v021\t020%s\t068%s\t116%s\t164%s\t212Exit";
+static const char *const COMPACT_ITEMS_TEXT2 =
+	"\r\x2\x3""c\v021\t096\f37%s\t144Exit";
+static const int kCompactActionX = 88, kCompactExitX = 136;
 
 enum ItemsButtonEnchantTTSTextIndex {
 	kItemsEnchantWeapons = 0,
@@ -106,6 +127,10 @@ Character *ItemsDialog::execute(Character *c, ItemsMode mode) {
 	int itemIndex = -1;
 	Common::StringArray lines;
 	uint arr[40];
+	// XeenDS: inventory slot shown on each list row (Identify hides identified items)
+	int rowSlot[INV_ITEMS_TOTAL];
+	for (int idx = 0; idx < INV_ITEMS_TOTAL; ++idx)
+		rowSlot[idx] = idx;
 	int actionIndex = -1;
 
 	if (mode == ITEMMODE_BUY) {
@@ -119,6 +144,13 @@ Character *ItemsDialog::execute(Character *c, ItemsMode mode) {
 	}
 
 	events.setCursor(0);
+	_compact = _vm->_dualScreen && _vm->_dualScreen->isEnabled() &&
+		_vm->getLanguage() == Common::EN_ANY && !windows[29]._enabled;
+	const Common::Rect oldBounds29 = windows[29].getBounds(), oldBounds30 = windows[30].getBounds();
+	if (_compact) {
+		windows[29].setBounds(Common::Rect(0, oldBounds29.top, kCompactWidth, oldBounds29.bottom));
+		windows[30].setBounds(Common::Rect(0, oldBounds30.top, kCompactWidth, oldBounds30.bottom));
+	}
 	windows[29].open();
 	windows[30].open();
 
@@ -132,20 +164,22 @@ Character *ItemsDialog::execute(Character *c, ItemsMode mode) {
 		if (redrawFlag == REDRAW_FULL) {
 			// Write text for the dialog
 			Common::String msg;
+			const char *const text1 = _compact ? COMPACT_ITEMS_TEXT1 : Res.ITEMS_DIALOG_TEXT1;
+			const char *const text2 = _compact ? COMPACT_ITEMS_TEXT2 : Res.ITEMS_DIALOG_TEXT2;
 			if (mode != ITEMMODE_CHAR_INFO && mode != ITEMMODE_8 && mode != ITEMMODE_ENCHANT
 					&& mode != ITEMMODE_RECHARGE && mode != ITEMMODE_TO_GOLD) {
-				msg = Common::String::format(Res.ITEMS_DIALOG_TEXT1,
+				msg = Common::String::format(text1,
 					Res.BTN_BUY, Res.BTN_SELL, Res.BTN_IDENTIFY, Res.BTN_FIX);
 			} else if (mode != ITEMMODE_ENCHANT  && mode != ITEMMODE_RECHARGE && mode != ITEMMODE_TO_GOLD) {
-				msg = Common::String::format(Res.ITEMS_DIALOG_TEXT1,
+				msg = Common::String::format(text1,
 					category == 3 ? Res.BTN_USE : Res.BTN_EQUIP,
 					Res.BTN_REMOVE, Res.BTN_DISCARD, Res.BTN_QUEST);
 			} else if (mode == ITEMMODE_ENCHANT) {
-				msg = Common::String::format(Res.ITEMS_DIALOG_TEXT2, Res.BTN_ENCHANT);
+				msg = Common::String::format(text2, Res.BTN_ENCHANT);
 			} else if (mode == ITEMMODE_RECHARGE) {
-				msg = Common::String::format(Res.ITEMS_DIALOG_TEXT2, Res.BTN_RECHARGE);
+				msg = Common::String::format(text2, Res.BTN_RECHARGE);
 			} else {
-				msg = Common::String::format(Res.ITEMS_DIALOG_TEXT2, Res.BTN_GOLD);
+				msg = Common::String::format(text2, Res.BTN_GOLD);
 			}
 
 			buttonsText.clear();
@@ -169,14 +203,24 @@ Character *ItemsDialog::execute(Character *c, ItemsMode mode) {
 
 		if (redrawFlag == REDRAW_TEXT || redrawFlag == REDRAW_FULL) {
 			lines.clear();
-
 			for (int idx = 0; idx < INV_ITEMS_TOTAL; ++idx) {
-				DrawStruct &ds = _itemsDrawList[idx];
-				XeenItem &i = c->_items[category][idx];
+				_itemsDrawList[idx]._sprites = nullptr;
+				rowSlot[idx] = -1;
+			}
 
-				ds._sprites = nullptr;
+			int row = 0;
+			for (int idx = 0; idx < INV_ITEMS_TOTAL; ++idx) {
+				XeenItem &i = c->_items[category][idx];
+				// XeenDS: the blacksmith only offers to identify unidentified items
+				if (mode == ITEMMODE_IDENTIFY && i._identified)
+					continue;
+
+				DrawStruct &ds = _itemsDrawList[row];
+				rowSlot[row] = idx;
+				const int num = ++row;
+
 				ds._x = 8;
-				ds._y = 18 + idx * 9;
+				ds._y = 18 + (num - 1) * 9;
 
 				switch (category) {
 				case CATEGORY_WEAPON:
@@ -186,11 +230,11 @@ Character *ItemsDialog::execute(Character *c, ItemsMode mode) {
 						if ((mode == ITEMMODE_CHAR_INFO && !g_vm->_extOptions._showItemCosts)
 								|| mode == ITEMMODE_8 || mode == ITEMMODE_ENCHANT || mode == ITEMMODE_RECHARGE) {
 							lines.push_back(Common::String::format(Res.ITEMS_DIALOG_LINE1,
-								arr[idx], idx + 1,
+								arr[idx], num,
 								c->_items[category].getFullDescription(idx, arr[idx]).c_str()));
 						} else {
 							lines.push_back(Common::String::format(Res.ITEMS_DIALOG_LINE2,
-								arr[idx], idx + 1,
+								arr[idx], num,
 								c->_items[category].getFullDescription(idx, arr[idx]).c_str(),
 								calcItemCost(c, idx,
 									(mode == ITEMMODE_CHAR_INFO) ? ITEMMODE_BUY : mode,
@@ -204,7 +248,7 @@ Character *ItemsDialog::execute(Character *c, ItemsMode mode) {
 							ds._frame = i._frame;
 						else
 							ds._frame = 14;
-					} else if (ds._sprites == nullptr && idx == 0) {
+					} else if (ds._sprites == nullptr && num == 1) {
 						lines.push_back(Res.NO_ITEMS_AVAILABLE);
 					}
 					break;
@@ -212,7 +256,7 @@ Character *ItemsDialog::execute(Character *c, ItemsMode mode) {
 				case CATEGORY_MISC:
 					if (i._material == 0) {
 						// No item
-						if (idx == 0) {
+						if (num == 1) {
 							lines.push_back(Res.NO_ITEMS_AVAILABLE);
 						}
 					} else {
@@ -227,7 +271,7 @@ Character *ItemsDialog::execute(Character *c, ItemsMode mode) {
 						}
 
 						lines.push_back(Common::String::format(Res.ITEMS_DIALOG_LINE2,
-							arr[idx], idx + 1,
+							arr[idx], num,
 							c->_items[category].getFullDescription(idx, arr[idx]).c_str(),
 							calcItemCost(c, idx, tempMode, skill, category)
 						));
@@ -238,6 +282,8 @@ Character *ItemsDialog::execute(Character *c, ItemsMode mode) {
 					break;
 				}
 			}
+			if (row == 0)
+				lines.push_back(Res.NO_ITEMS_AVAILABLE);
 #ifdef USE_TTS
 			uint8 lineCount = lines.size();
 			// Make space for spells
@@ -255,7 +301,11 @@ Character *ItemsDialog::execute(Character *c, ItemsMode mode) {
 			switch (mode) {
 			case ITEMMODE_CHAR_INFO:
 			case ITEMMODE_8:
-				windows[30].writeString(Common::String::format(Res.X_FOR_THE_Y,
+				windows[30].writeString(_compact ? Common::String::format(
+					compactHeading(category, category == CATEGORY_MISC ? Res.CHARGES : "").c_str(),
+					lines[0].c_str(), lines[1].c_str(), lines[2].c_str(), lines[3].c_str(),
+					lines[4].c_str(), lines[5].c_str(), lines[6].c_str(), lines[7].c_str(),
+					lines[8].c_str()) : Common::String::format(Res.X_FOR_THE_Y,
 					category == CATEGORY_MISC ? "\x3l" : "\x3""c",
 					Res.CATEGORY_NAMES[category], c->_name.c_str(), Res.CLASS_NAMES[c->_class],
 					category == CATEGORY_MISC ? Res.FMT_CHARGES : " ",
@@ -270,7 +320,11 @@ Character *ItemsDialog::execute(Character *c, ItemsMode mode) {
 				break;
 
 			case ITEMMODE_BUY:
-				windows[30].writeString(Common::String::format(Res.AVAILABLE_GOLD_COST,
+				windows[30].writeString(_compact ? Common::String::format(
+					compactHeading(category, Common::String::format("Gold %u", party._gold)).c_str(),
+					lines[0].c_str(), lines[1].c_str(), lines[2].c_str(), lines[3].c_str(),
+					lines[4].c_str(), lines[5].c_str(), lines[6].c_str(), lines[7].c_str(),
+					lines[8].c_str()) : Common::String::format(Res.AVAILABLE_GOLD_COST,
 					Res.CATEGORY_NAMES[category], party._gold,
 					lines[0].c_str(), lines[1].c_str(), lines[2].c_str(), lines[3].c_str(),
 					lines[4].c_str(), lines[5].c_str(), lines[6].c_str(), lines[7].c_str(),
@@ -287,7 +341,11 @@ Character *ItemsDialog::execute(Character *c, ItemsMode mode) {
 			case ITEMMODE_REPAIR:
 			case ITEMMODE_IDENTIFY:
 			case ITEMMODE_TO_GOLD:
-				windows[30].writeString(Common::String::format(Res.X_FOR_Y,
+				windows[30].writeString(_compact ? Common::String::format(
+					compactHeading(category, (mode == ITEMMODE_RECHARGE || mode == ITEMMODE_ENCHANT) ? Res.CHARGES : Res.COST).c_str(),
+					lines[0].c_str(), lines[1].c_str(), lines[2].c_str(), lines[3].c_str(),
+					lines[4].c_str(), lines[5].c_str(), lines[6].c_str(), lines[7].c_str(),
+					lines[8].c_str()) : Common::String::format(Res.X_FOR_Y,
 					Res.CATEGORY_NAMES[category], startingChar->_name.c_str(),
 					(mode == ITEMMODE_RECHARGE || mode == ITEMMODE_ENCHANT) ? Res.CHARGES : Res.COST,
 					lines[0].c_str(), lines[1].c_str(), lines[2].c_str(), lines[3].c_str(),
@@ -301,7 +359,11 @@ Character *ItemsDialog::execute(Character *c, ItemsMode mode) {
 
 			case ITEMMODE_3:
 			case ITEMMODE_5:
-				windows[30].writeString(Common::String::format(Res.X_FOR_Y_GOLD,
+				windows[30].writeString(_compact ? Common::String::format(
+					compactHeading(category, Common::String::format("Gold %u", party._gold)).c_str(),
+					lines[0].c_str(), lines[1].c_str(), lines[2].c_str(), lines[3].c_str(),
+					lines[4].c_str(), lines[5].c_str(), lines[6].c_str(), lines[7].c_str(),
+					lines[8].c_str()) : Common::String::format(Res.X_FOR_Y_GOLD,
 					Res.CATEGORY_NAMES[category], c->_name.c_str(), party._gold, Res.CHARGES,
 					lines[0].c_str(), lines[1].c_str(), lines[2].c_str(), lines[3].c_str(),
 					lines[4].c_str(), lines[5].c_str(), lines[6].c_str(), lines[7].c_str(),
@@ -463,14 +525,19 @@ Character *ItemsDialog::execute(Character *c, ItemsMode mode) {
 				   Common::KEYCODE_9 == _buttonValue) {
 			// Select an item
 			if (mode != ITEMMODE_3) {
-				_buttonValue -= Common::KEYCODE_1;
-				if (_buttonValue != itemIndex) {
+				_buttonValue = rowSlot[_buttonValue - Common::KEYCODE_1];
+				if (_buttonValue == -1) {
+					// XeenDS: an empty row of a filtered (Identify) list
+				} else if (_buttonValue != itemIndex) {
 					// Check whether the new selection has an associated item
 					if (!c->_items[category][_buttonValue].empty()) {
 						itemIndex = _buttonValue;
 						Common::fill(&arr[0], &arr[40], 0);
 						arr[itemIndex] = 15;
 					}
+				} else if (mode == ITEMMODE_CHAR_INFO && c->_items[category][itemIndex]._identified) {
+					// XeenDS: selecting an identified item again shows its details
+					showItemInfo(*c, category, itemIndex);
 				} else {
 					Common::fill(&arr[0], &arr[40], 0);
 					itemIndex = -1;
@@ -478,6 +545,13 @@ Character *ItemsDialog::execute(Character *c, ItemsMode mode) {
 
 				redrawFlag = REDRAW_TEXT;
 			}
+
+		} else if (_compact && (_buttonValue == (Common::KEYCODE_LEFT | (Common::KBD_CTRL << 16)) ||
+				_buttonValue == (Common::KEYCODE_RIGHT | (Common::KBD_CTRL << 16)))) {
+			// XeenDS: L/R switch between the category tabs
+			const int step = (_buttonValue & 0xffff) == Common::KEYCODE_LEFT ? NUM_ITEM_CATEGORIES - 1 : 1;
+			category = (ItemCategory)((category + step) % NUM_ITEM_CATEGORIES);
+			redrawFlag = REDRAW_FULL;
 
 		} else if (Res.KeyConstants.DialogsItems.KEY_WEAPONS == _buttonValue) {
 			// Weapons category
@@ -562,12 +636,30 @@ Character *ItemsDialog::execute(Character *c, ItemsMode mode) {
 
 	windows[30].close();
 	windows[29].close();
+	if (_compact) {
+		windows[29].setBounds(oldBounds29);
+		windows[30].setBounds(oldBounds30);
+	}
 
 	intf.drawParty(true);
 	if (updateStock)
 		party._blacksmithWares.charData2BlackData(_itemsCharacter);
 
 	return c;
+}
+
+Common::String ItemsDialog::compactHeading(ItemCategory category, const Common::String &right) const {
+	Common::String text = "\x1\fd\r\x3l\v000";
+	for (int cat = 0; cat < NUM_ITEM_CATEGORIES; ++cat) {
+		text += Common::String::format("\t%03d", COMPACT_TAB_X[cat]);
+		if (cat == category)
+			text += Common::String::format("\f04%s\fd", COMPACT_TAB_NAMES[cat][1]);
+		else
+			text += COMPACT_TAB_NAMES[cat][0];
+	}
+	if (!right.empty())
+		text += Common::String::format("\x3r\t000%s\x3l", right.c_str());
+	return text + "\v011\x2%s%s%s%s%s%s%s%s%s\x1\fd";
 }
 
 void ItemsDialog::loadButtons(ItemsMode mode, Character *&c, ItemCategory category) {
@@ -577,6 +669,51 @@ void ItemsDialog::loadButtons(ItemsMode mode, Character *&c, ItemCategory catego
 		_equipSprites.load("equip.icn");
 
 	clearButtons();
+	if (_compact) {
+		const bool enchant = mode == ITEMMODE_ENCHANT || mode == ITEMMODE_RECHARGE || mode == ITEMMODE_TO_GOLD;
+		const int catKeys[NUM_ITEM_CATEGORIES] = { Res.KeyConstants.DialogsItems.KEY_WEAPONS,
+			Res.KeyConstants.DialogsItems.KEY_ARMOR, Res.KeyConstants.DialogsItems.KEY_ACCESSORY,
+			Res.KeyConstants.DialogsItems.KEY_MISC };
+		const uint8 catTts[NUM_ITEM_CATEGORIES] = { kItemsWeapons, kItemsArmor, kItemsAccessories, kItemsMisc };
+		for (int cat = 0; cat < NUM_ITEM_CATEGORIES; ++cat) {
+			// Text tabs in the heading (x = 8 + text tab, less a margin)
+			const int x = 6 + COMPACT_TAB_X[cat];
+			addButton(Common::Rect(x, 6, x + COMPACT_TAB_W[cat], 18), catKeys[cat], nullptr, catTts[cat]);
+		}
+
+		if (enchant) {
+			// Same frames as the original buttons
+			addButton(Common::Rect(kCompactActionX, 109, kCompactActionX + 24, 129),
+				Res.KeyConstants.DialogsItems.KEY_ENCHANT, 8, &_iconSprites, kItemsEnchantEnchant);
+			addButton(Common::Rect(kCompactExitX, 109, kCompactExitX + 24, 129),
+				Common::KEYCODE_ESCAPE, 10, &_iconSprites, kItemsEnchantExit);
+			addButton(Common::Rect(kCompactActionX, 109, kCompactActionX + 24, 129),
+				Res.KeyConstants.DialogsItems.KEY_USE, 12, &_iconSprites, kItemsEnchantUse);
+		} else {
+			const bool flag = mode == ITEMMODE_BUY || mode == ITEMMODE_SELL || mode == ITEMMODE_IDENTIFY
+				|| mode == ITEMMODE_REPAIR;
+			const int keys[5] = {
+				flag ? Res.KeyConstants.DialogsItems.KEY_BUY : Res.KeyConstants.DialogsItems.KEY_EQUIP,
+				flag ? Res.KeyConstants.DialogsItems.KEY_SELL : Res.KeyConstants.DialogsItems.KEY_REM,
+				flag ? Res.KeyConstants.DialogsItems.KEY_IDENTIFY : Res.KeyConstants.DialogsItems.KEY_DISC,
+				flag ? Res.KeyConstants.DialogsItems.KEY_FIX : Res.KeyConstants.DialogsItems.KEY_QUEST,
+				Common::KEYCODE_ESCAPE };
+			const uint8 tts[5] = { kItemsBuyOrEquip, kItemsSellOrRemove, kItemsIdentifyOrDiscard,
+				kItemsFixOrQuest, kItemsExit };
+			for (int idx = 0; idx < 5; ++idx) {
+				const int x = COMPACT_BUTTON_X[idx];
+				addButton(Common::Rect(x, 109, x + 24, 129), keys[idx], 8 + idx * 2, &_iconSprites, tts[idx]);
+			}
+		}
+
+		for (int idx = 0; idx < INV_ITEMS_TOTAL; ++idx)
+			addButton(Common::Rect(8, 20 + idx * 9, kCompactWidth - 8, 28 + idx * 9), Common::KEYCODE_1 + idx,
+				nullptr, (enchant ? (int)kItemsEnchantItem1 : (int)kItemsItem1) + idx);
+		if (!enchant)
+			addPartyButtons(_vm);
+		return;
+	}
+
 	if (mode == ITEMMODE_ENCHANT || mode == ITEMMODE_RECHARGE || mode == ITEMMODE_TO_GOLD) {
 		// Enchant button list
 		addButton(Common::Rect(12, 109, 36, 129),   Res.KeyConstants.DialogsItems.KEY_WEAPONS, &_iconSprites, kItemsEnchantWeapons);
@@ -871,7 +1008,7 @@ int ItemsDialog::doItemOptions(Character &c, int actionIndex, int itemIndex, Ite
 		case ITEMMODE_8:
 			switch (actionIndex) {
 			case 0:
-				c._items[category].equipItem(itemIndex);
+				equipItem(c, category, itemIndex);
 				break;
 			case 1:
 				c._items[category].removeItem(itemIndex);
@@ -1038,6 +1175,9 @@ int ItemsDialog::doItemOptions(Character &c, int actionIndex, int itemIndex, Ite
 				cost, getGoldPlurals(cost));
 
 			if (Confirm::show(_vm, msg) && party.subtract(CONS_GOLD, cost, WHERE_PARTY)) {
+				// XeenDS: remember it, so its details can be viewed again (Info)
+				item._identified = true;
+
 				Common::String details = c._items[category].getIdentifiedDetails(itemIndex);
 				Common::String desc = c._items[category].getFullDescription(itemIndex);
 				Common::String str = Common::String::format(Res.IDENTIFY_ITEM_MSG,
@@ -1128,6 +1268,339 @@ void ItemsDialog::speakText(const Common::String &text, uint8 headerCount, uint8
 #endif
 
 /*------------------------------------------------------------------------*/
+
+/*------------------------------------------------------------------------*/
+
+/** Equipped items that equipping an item would replace (mirrors equipItem) */
+struct EquipConflict {
+	ItemCategory _category;
+	int _index;
+};
+
+static void findEquipConflicts(Character &c, ItemCategory category, int itemIndex,
+		Common::Array<EquipConflict> &result, bool &freeSlot) {
+	const XeenItem &item = c._items[category][itemIndex];
+	const uint id = item._id;
+	int frames[2] = { 0, 0 };		// conflicting frames in the item's category
+	int otherFrame = 0;				// conflicting frame in otherCat
+	ItemCategory otherCat = CATEGORY_WEAPON;
+	int maxEquipped = 1;			// items allowed in the slot at once
+
+	switch (category) {
+	case CATEGORY_WEAPON:
+		if (id >= 30 && id <= 33) {
+			frames[0] = 4;			// missile weapon
+		} else {
+			frames[0] = 1;			// one or two handed: the other weapon goes
+			frames[1] = 13;
+			if (id > 17) {
+				otherCat = CATEGORY_ARMOR;	// two handed: so does a shield
+				otherFrame = 2;
+			}
+		}
+		break;
+	case CATEGORY_ARMOR:
+		if (id <= 7) {
+			frames[0] = 3;
+		} else if (id == 8) {
+			frames[0] = 2;			// shield: a two handed weapon goes
+			otherCat = CATEGORY_WEAPON;
+			otherFrame = 13;
+		} else if (id == 9) {
+			frames[0] = 5;
+		} else if (id == 10) {
+			frames[0] = 9;
+		} else if (id <= 12) {
+			frames[0] = 10;
+		} else {
+			frames[0] = 6;
+		}
+		break;
+	case CATEGORY_ACCESSORY:
+		if (id == 1) {
+			frames[0] = 8;
+			maxEquipped = 2;
+		} else if (id == 2) {
+			frames[0] = 12;
+		} else if (id <= 7) {
+			frames[0] = 7;
+			maxEquipped = 2;
+		} else {
+			frames[0] = 11;
+		}
+		break;
+	default:
+		break;
+	}
+
+	result.clear();
+	freeSlot = false;
+	if (!frames[0] || item._frame)
+		return;
+
+	InventoryItems &items = c._items[category];
+	for (uint idx = 0; idx < items.size(); ++idx) {
+		if ((int)idx != itemIndex && !items[idx].empty() &&
+				(items[idx]._frame == frames[0] || (frames[1] && items[idx]._frame == frames[1]))) {
+			EquipConflict ec = { category, (int)idx };
+			result.push_back(ec);
+		}
+	}
+	if ((int)result.size() < maxEquipped && maxEquipped > 1) {
+		// A free ring/bracelet slot: nothing has to come off
+		freeSlot = !result.empty();
+		result.clear();
+	}
+
+	if (otherFrame) {
+		InventoryItems &others = c._items[otherCat];
+		for (uint idx = 0; idx < others.size(); ++idx) {
+			if (!others[idx].empty() && others[idx]._frame == otherFrame) {
+				EquipConflict ec = { otherCat, (int)idx };
+				result.push_back(ec);
+			}
+		}
+	}
+}
+
+/** Adds a comparison line; numeric values also show the change */
+static void addCompareLine(Common::String &text, const char *label,
+		const Common::String &mine, const Common::String &theirs, bool numeric, int mineVal, int theirsVal) {
+	text += Common::String::format("%s\t064%s", label, mine.c_str());
+	if (numeric && mineVal != theirsVal)
+		text += Common::String::format(" (%+d)", mineVal - theirsVal);
+	text += Common::String::format("\t150%s\n", theirs.c_str());
+}
+
+/**
+ * The comparison table of two items: a row for each property either has.
+ * The details of an item that is not identified are shown as "?".
+ */
+static Common::String compareRows(InventoryItems &items, const XeenItem &item, bool knownMine,
+		InventoryItems &otherItems, const XeenItem &other, bool knownTheirs) {
+	ItemDetails mine, theirs;
+	items.getDetails(item, mine);
+	otherItems.getDetails(other, theirs);
+
+	const Common::String unknown = "?";
+	const Common::String none = Res.FIELD_NONE;
+	const bool numeric = knownMine && knownTheirs;
+	#define MINE(present, str) (!knownMine ? unknown : (present) ? Common::String(str) : none)
+	#define THEIRS(present, str) (!knownTheirs ? unknown : (present) ? Common::String(str) : none)
+
+	Common::String text = "\t064This\t150Equipped\n";
+	if (mine._hasDamage || theirs._hasDamage) {
+		addCompareLine(text, "Damage",
+			MINE(mine._hasDamage, Common::String::format(Res.DAMAGE_X_TO_Y, mine._damageMin, mine._damageMax)),
+			THEIRS(theirs._hasDamage, Common::String::format(Res.DAMAGE_X_TO_Y, theirs._damageMin, theirs._damageMax)),
+			false, 0, 0);
+	}
+	if (mine._hasToHit || theirs._hasToHit || (mine._hasDamage && theirs._hasDamage)) {
+		addCompareLine(text, "To Hit",
+			MINE(true, Common::String::format("%+d", mine._toHit)),
+			THEIRS(true, Common::String::format("%+d", theirs._toHit)),
+			numeric, mine._toHit, theirs._toHit);
+	}
+	if (mine._elementalDamage || theirs._elementalDamage) {
+		addCompareLine(text, "Element",
+			MINE(mine._elementalDamage, mine._elementalDamage ? Common::String::format(Res.ATTR_XY_BONUS,
+				mine._elementalDamage, Res.ELEMENTAL_NAMES[mine._damageElement]) : none),
+			THEIRS(theirs._elementalDamage, theirs._elementalDamage ? Common::String::format(Res.ATTR_XY_BONUS,
+				theirs._elementalDamage, Res.ELEMENTAL_NAMES[theirs._damageElement]) : none),
+			false, 0, 0);
+	}
+	if (mine._hasArmorClass || theirs._hasArmorClass) {
+		addCompareLine(text, "Armor",
+			MINE(true, Common::String::format("%+d", mine._armorClass)),
+			THEIRS(true, Common::String::format("%+d", theirs._armorClass)),
+			numeric, mine._armorClass, theirs._armorClass);
+	}
+	if (mine._resistance || theirs._resistance) {
+		addCompareLine(text, "Resist",
+			MINE(mine._resistance, mine._resistance ? Common::String::format(Res.ATTR_XY_BONUS,
+				mine._resistance, Res.ELEMENTAL_NAMES[mine._resistElement]) : none),
+			THEIRS(theirs._resistance, theirs._resistance ? Common::String::format(Res.ATTR_XY_BONUS,
+				theirs._resistance, Res.ELEMENTAL_NAMES[theirs._resistElement]) : none),
+			false, 0, 0);
+	}
+	if (mine._attribute >= 0 || theirs._attribute >= 0) {
+		addCompareLine(text, "Bonus",
+			MINE(mine._attribute >= 0, mine._attribute >= 0 ? Common::String::format(Res.ATTR_XY_BONUS,
+				mine._attrBonus, Res.ATTRIBUTE_NAMES[mine._attribute]) : none),
+			THEIRS(theirs._attribute >= 0, theirs._attribute >= 0 ? Common::String::format(Res.ATTR_XY_BONUS,
+				theirs._attrBonus, Res.ATTRIBUTE_NAMES[theirs._attribute]) : none),
+			false, 0, 0);
+	}
+	if (mine._effectiveAgainst || theirs._effectiveAgainst) {
+		addCompareLine(text, "Special",
+			MINE(mine._effectiveAgainst, mine._effectiveAgainst ? Common::String::format(Res.EFFECTIVE_AGAINST,
+				Res.EFFECTIVENESS_NAMES[mine._effectiveAgainst]) : none),
+			THEIRS(theirs._effectiveAgainst, theirs._effectiveAgainst ? Common::String::format(Res.EFFECTIVE_AGAINST,
+				Res.EFFECTIVENESS_NAMES[theirs._effectiveAgainst]) : none),
+			false, 0, 0);
+	}
+	#undef MINE
+	#undef THEIRS
+	return text;
+}
+
+void ItemsDialog::showInfoPage(const Common::String &text) {
+	EventsManager &events = *_vm->_events;
+	Windows &windows = *_vm->_windows;
+
+	Window &win = windows[14];
+	win.open();
+	win.writeString(text);
+	win.update();
+
+	saveButtons();
+	clearButtons();
+
+	events.clearEvents();
+	while (!_vm->shouldExit() && !events.isKeyMousePressed())
+		events.pollEventsAndWait();
+	events.clearEvents();
+
+	restoreButtons();
+	win.close();
+}
+
+void ItemsDialog::showItemInfo(Character &c, ItemCategory category, int itemIndex) {
+	InventoryItems &items = c._items[category];
+	XeenItem &item = items[itemIndex];
+
+	// The details, exactly as identifying shows them
+	showInfoPage(Common::String::format("\fd\v000\t000\x3""cItem Info\x3l\n\n\v012%s\fd\n\n%s",
+		items.getFullDescription(itemIndex).c_str(), items.getIdentifiedDetails(itemIndex).c_str()));
+
+	Common::Array<EquipConflict> conflicts;
+	bool freeSlot;
+	findEquipConflicts(c, category, itemIndex, conflicts, freeSlot);
+
+	for (uint page = 0; page < conflicts.size() && !_vm->shouldExit(); ++page) {
+		InventoryItems &otherItems = c._items[conflicts[page]._category];
+		XeenItem &other = otherItems[conflicts[page]._index];
+
+		Common::String text = Common::String::format("\fd\v000\t000\x3""c%s\x3l\n",
+			conflicts[page]._category == category ? "Compare with Equipped" : "Equipping It Also Removes");
+		text += Common::String::format("This:\t064%s\fd\n", items.getFullDescription(itemIndex).c_str());
+		text += Common::String::format("Equipped:\t064%s\fd\n",
+			otherItems.getFullDescription(conflicts[page]._index).c_str());
+		if (!items.classCanUse(c._class, item._id))
+			text += Common::String::format("\f05%s cannot use this item\fd\n", Res.CLASS_NAMES[c._class]);
+		if (!other._identified)
+			text += "The equipped item is not identified\n";
+		text += "\n";
+		text += compareRows(items, item, true, otherItems, other, other._identified);
+
+		showInfoPage(text);
+	}
+}
+
+void ItemsDialog::equipItem(Character &c, ItemCategory category, int itemIndex) {
+	InventoryItems &items = c._items[category];
+	XeenItem &item = items[itemIndex];
+
+	// Items equipItem checks against the character's class first
+	const bool checksClass = category == CATEGORY_WEAPON || (category == CATEGORY_ARMOR && item._id <= 8);
+	Common::Array<EquipConflict> conflicts;
+	bool freeSlot;
+	findEquipConflicts(c, category, itemIndex, conflicts, freeSlot);
+
+	if (!_vm->_dualScreen || !_vm->_dualScreen->isEnabled() || _vm->getLanguage() != Common::EN_ANY ||
+			conflicts.empty() || (checksClass && !items.classCanUse(c._class, item._id))) {
+		// The original behaviour (and its messages)
+		items.equipItem(itemIndex);
+		return;
+	}
+
+	// XeenDS: instead of "You must remove X to equip Y", compare the items
+	// and offer to swap them. Rings and medals (two may be worn) are offered
+	// one at a time; otherwise everything in the way goes at once.
+	const bool oneAtATime = category == CATEGORY_ACCESSORY;
+	const uint pages = oneAtATime ? conflicts.size() : 1;
+	for (uint page = 0; page < pages && !_vm->shouldExit(); ++page) {
+		Common::Array<EquipConflict> removed;
+		if (oneAtATime)
+			removed.push_back(conflicts[page]);
+		else
+			removed = conflicts;
+
+		const EquipConflict &main = removed[0];
+		InventoryItems &otherItems = c._items[main._category];
+		XeenItem &other = otherItems[main._index];
+
+		Common::String text = "\fd\v000\t000\x3""cReplace Equipped Item?\x3l\n";
+		text += Common::String::format("On:\t040%s\fd\n", items.getFullDescription(itemIndex).c_str());
+		text += Common::String::format("Off:\t040%s\fd\n", otherItems.getFullDescription(main._index).c_str());
+		for (uint idx = 1; idx < removed.size(); ++idx)
+			text += Common::String::format("Off:\t040%s\fd\n",
+				c._items[removed[idx]._category].getFullDescription(removed[idx]._index).c_str());
+		text += "\n";
+		text += compareRows(items, item, item._identified, otherItems, other, other._identified);
+
+		if (!confirmPage(text))
+			continue;
+
+		for (uint idx = 0; idx < removed.size(); ++idx) {
+			if (c._items[removed[idx]._category][removed[idx]._index]._state._cursed) {
+				ErrorScroll::show(_vm, Res.CANNOT_REMOVE_CURSED_ITEM);
+				return;
+			}
+		}
+		for (uint idx = 0; idx < removed.size(); ++idx)
+			c._items[removed[idx]._category][removed[idx]._index]._frame = 0;
+		items.equipItem(itemIndex);
+		return;
+	}
+}
+
+bool ItemsDialog::confirmPage(const Common::String &text) {
+	EventsManager &events = *_vm->_events;
+	Windows &windows = *_vm->_windows;
+	SpriteResource confirmSprites;
+	confirmSprites.load("confirm.icn");
+
+	// One screen high, with Yes/No below the text
+	Window &win = windows[14];
+	const Common::Rect oldBounds = win.getBounds();
+	win.setBounds(Common::Rect(0, 0, 256, 148));
+	win.open();
+	win.writeString(text);
+	const Common::Point yesPos(144, 121), noPos(200, 121);
+	confirmSprites.draw(win, 0, yesPos);
+	confirmSprites.draw(win, 2, noPos);
+	win.update();
+
+	saveButtons();
+	clearButtons();
+	addButton(Common::Rect(yesPos.x, yesPos.y, yesPos.x + 24, yesPos.y + 20), Common::KEYCODE_y, &confirmSprites);
+	addButton(Common::Rect(noPos.x, noPos.y, noPos.x + 24, noPos.y + 20), Common::KEYCODE_n, &confirmSprites);
+	_vm->_dualScreen->preferButton(Common::KEYCODE_y);
+
+	events.clearEvents();
+	bool result = false;
+	while (!_vm->shouldExit()) {
+		_buttonValue = 0;
+		while (!_vm->shouldExit() && !_buttonValue) {
+			events.pollEventsAndWait();
+			checkEvents(_vm);
+		}
+		if (_buttonValue == Common::KEYCODE_y) {
+			result = true;
+			break;
+		}
+		if (_buttonValue == Common::KEYCODE_n || _buttonValue == Common::KEYCODE_ESCAPE)
+			break;
+	}
+	events.clearEvents();
+
+	_vm->_dualScreen->preferButton(0);
+	restoreButtons();
+	win.close();
+	win.setBounds(oldBounds);
+	return result;
+}
 
 int ItemSelectionDialog::show(int actionIndex, InventoryItems &items, const Common::StringArray &ttsItemButtonTexts) {
 	ItemSelectionDialog *dlg = new ItemSelectionDialog(g_vm, actionIndex, items, ttsItemButtonTexts);

@@ -34,8 +34,9 @@ private:
 	SpriteResource _iconSprites;
 	DrawStruct _drawList[24];
 	int _cursorCell;
+	bool _compact;		// XeenDS: laid out for one 256-pixel screen
 
-	CharacterInfo(XeenEngine *vm) : ButtonContainer(vm), _cursorCell(0) {}
+	CharacterInfo(XeenEngine *vm) : ButtonContainer(vm), _cursorCell(0), _compact(false) {}
 
 	void execute(int charIndex);
 

@@ -307,6 +307,7 @@ MODULE_OBJS += \
 	xeen/dialogs/dialogs_awards.o \
 	xeen/dialogs/dialogs_char_info.o \
 	xeen/dialogs/dialogs_control_panel.o \
+	xeen/dialogs/dialogs_xeends_options.o \
 	xeen/dialogs/dialogs_copy_protection.o \
 	xeen/dialogs/dialogs_create_char.o \
 	xeen/dialogs/dialogs_difficulty.o \
@@ -349,6 +350,7 @@ MODULE_OBJS += \
 	xeen/sprites.o \
 	xeen/subtitles.o \
 	xeen/window.o \
+	xeen/dual_screen.o \
 	xeen/xeen.o
 endif
 

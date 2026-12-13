@@ -21,6 +21,7 @@
 
 #include "mm/xeen/dialogs/dialogs_control_panel.h"
 #include "mm/xeen/dialogs/dialogs_query.h"
+#include "mm/xeen/dialogs/dialogs_xeends_options.h"
 #include "mm/xeen/party.h"
 #include "mm/xeen/resources.h"
 #include "mm/xeen/xeen.h"
@@ -35,6 +36,12 @@ static const uint8 kControlPanelEfxIndex = 1;
 static const uint8 kControlPanelMusicIndex = 3;
 
 #endif
+
+// XeenDS: the button to the port's options, in the free place beside Quit
+// (left aligned: the right alignment of the other labels squeezes this one)
+static const char *const OPTIONS_TEXT = "\x1\f00\x3l\v060\t077\fdO\f06p\fdtions:"
+	"\x3""c\f11\v060\t141open\fd";
+static const Common::KeyCode KEY_OPTIONS = Common::KEYCODE_p;
 
 enum ControlPanelButtonTTSTextIndex {
 	kControlPanelLoad = 0,
@@ -81,6 +88,7 @@ int ControlPanel::execute() {
 
 		Common::String ttsMessage;
 		w.writeString(text, false, &ttsMessage);
+		w.writeString(OPTIONS_TEXT, false);
 		w.writeString("\xB""000\t000\x1");
 		w.update();
 
@@ -98,6 +106,7 @@ int ControlPanel::execute() {
 			w.writeString("\r", false);
 			drawButtons(&w);
 			w.writeString(text, false);
+			w.writeString(OPTIONS_TEXT, false);
 			w.writeString("\v000\t000", false);
 			w.frame();
 
@@ -169,6 +178,13 @@ int ControlPanel::execute() {
 #ifdef USE_TTS
 			voiceOnOffText(sound._musicOn, kControlPanelMusicIndex);
 #endif
+		} else if (KEY_OPTIONS == _buttonValue) {
+			// The options take the panel's window for a while
+			w.close();
+			XeenDSOptions::show(_vm);
+			if (_vm->shouldExit())
+				return 0;
+			w.open();
 		} else if (Common::KEYCODE_ESCAPE == _buttonValue) {
 			result = 1;
 
@@ -213,6 +229,7 @@ void ControlPanel::loadButtons() {
 
 	addButton(Common::Rect(135, 94, 165, 107), Res.KeyConstants.DialogsControlPanel.KEY_QUIT, 0, &_iconSprites, kControlPanelQuit);
 	addButton(Common::Rect(175, 113, 205, 126), Res.KeyConstants.DialogsControlPanel.KEY_MRWIZARD, 0, &_iconSprites, kControlPanelWizard);
+	addButton(Common::Rect(214, 94, 244, 107), KEY_OPTIONS, 0, &_iconSprites);
 }
 
 Common::String ControlPanel::getButtonText() {

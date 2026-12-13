@@ -66,6 +66,13 @@ public:
 	}
 
 	/**
+	 * Returns the currently open windows, oldest first
+	 */
+	const Common::Array<Window *> &getWindowStack() const {
+		return _windowStack;
+	}
+
+	/**
 	 * Close all currently open windows
 	 */
 	void closeAll();

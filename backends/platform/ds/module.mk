@@ -7,6 +7,8 @@ MODULE_OBJS := \
 	dsmain.o \
 	keyboard.o \
 	osystem_ds.o \
+	xeends-profile.o \
+	gui-stack.o \
 	gfx/banner.o
 
 # We don't use rules.mk but rather manually update OBJS and MODULE_DIRS.

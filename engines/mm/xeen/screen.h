@@ -62,6 +62,12 @@ public:
 	}
 
 	/**
+	 * Copies changed areas to the physical screen. XeenDS: in dual-screen mode
+	 * the whole frame is recomposed for the two screens instead.
+	 */
+	void update() override;
+
+	/**
 	 * Base method that descendent classes can override for recording affected
 	 * dirty areas of the surface
 	 */

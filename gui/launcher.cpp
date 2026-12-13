@@ -35,6 +35,10 @@
 #include "gui/editgamedialog.h"
 #include "gui/helpdialog.h"
 #include "gui/launcher.h"
+
+#ifdef __DS__
+#include "backends/platform/ds/gui-stack.h"
+#endif
 #include "gui/massadd.h"
 #include "gui/message.h"
 #include "gui/gui-manager.h"
@@ -345,14 +349,25 @@ void LauncherDialog::rebuild() {
 }
 
 int LauncherDialog::run() {
-	// Open up
-	open();
+	int (*runLauncher)(void *) = [](void *self) -> int {
+		LauncherDialog *dialog = static_cast<LauncherDialog *>(self);
 
-	// Start processing events
-	g_gui.runLoop();
+		// Open up
+		dialog->open();
 
-	// Return the result code
-	return getResult();
+		// Start processing events
+		g_gui.runLoop();
+
+		// Return the result code
+		return dialog->getResult();
+	};
+
+#ifdef __DS__
+	// XeenDS: GUI dialogs need more stack than the DTCM main stack offers.
+	return DS::runOnGuiStack(runLauncher, this);
+#else
+	return runLauncher(this);
+#endif
 }
 
 void LauncherDialog::open() {

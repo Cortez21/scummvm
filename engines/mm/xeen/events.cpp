@@ -24,6 +24,7 @@
 #include "common/events.h"
 #include "common/endian.h"
 #include "engines/util.h"
+#include "mm/xeen/xeends_profile.h"
 #include "mm/xeen/xeen.h"
 #include "mm/xeen/events.h"
 #include "mm/xeen/screen.h"
@@ -33,7 +34,7 @@ namespace Xeen {
 
 EventsManager::EventsManager(XeenEngine *vm) : _vm(vm), _playTime(0), _gameCounter(0),
 		_frameCounter(0), _priorFrameCounterTime(0), _priorScreenRefreshTime(0),
-		_mousePressed(false), _sprites("mouse.icn") {
+		_mousePressed(false), _sprites("mouse.icn"), _heldMoveRepeatTime(0), _cursorWanted(false) {
 	Common::fill(&_gameCounters[0], &_gameCounters[6], 0);
 }
 
@@ -48,16 +49,39 @@ void EventsManager::setCursor(int cursorId) {
 	showCursor();
 }
 
+// XeenDS: in dual-screen mode input comes from the touch screen or the D-pad,
+// so the pointer is never drawn; the game still tracks whether it wants it.
+static bool dualScreenActive() {
+	return g_vm->_dualScreen && g_vm->_dualScreen->isEnabled();
+}
+
 void EventsManager::showCursor() {
-	CursorMan.showMouse(true);
+	_cursorWanted = true;
+	CursorMan.showMouse(!dualScreenActive());
 }
 
 void EventsManager::hideCursor() {
+	_cursorWanted = false;
 	CursorMan.showMouse(false);
 }
 
 bool EventsManager::isCursorVisible() {
-	return CursorMan.isVisible();
+	return dualScreenActive() ? _cursorWanted : CursorMan.isVisible();
+}
+
+bool EventsManager::mapMouse(const Common::Point &pt) {
+	if (!dualScreenActive()) {
+		_mousePos = pt;
+		return true;
+	}
+
+	DualScreen &dual = *g_vm->_dualScreen;
+	dual.noteTouch();
+	Common::Point gamePt;
+	if (!dual.mapToGame(pt, gamePt))
+		return false;
+	_mousePos = gamePt;
+	return true;
 }
 
 void EventsManager::pollEvents() {
@@ -67,6 +91,7 @@ void EventsManager::pollEvents() {
 		// Refresh the screen at a higher frame rate than the game's own frame rate
 		// to allow for more responsive mouse movement
 		_priorScreenRefreshTime = timer;
+		XEENDS_PROF_SCOPE(kXeenScreen);
 		g_vm->_screen->update();
 	}
 
@@ -84,23 +109,68 @@ void EventsManager::pollEvents() {
 		case Common::EVENT_RETURN_TO_LAUNCHER:
 			return;
 		case Common::EVENT_KEYDOWN:
-			if (!isModifierKey(event.kbd.keycode))
+			if (!isModifierKey(event.kbd.keycode)) {
+				// XeenDS: the D-pad may be driving a menu highlight instead
+				if (event.kbd.keycode == Common::KEYCODE_F12 && dualScreenActive()) {
+					// XeenDS: L+SELECT switches the 3D view between 1:1 and scaled
+					g_vm->_dualScreen->cycleTopScale();
+					break;
+				}
+				if (isMoveKey(event.kbd.keycode) && dualScreenActive() &&
+						g_vm->_dualScreen->handleArrow(event.kbd))
+					break;
+				if (isMoveKey(event.kbd.keycode)) {
+					_heldMoveKey = event.kbd;
+					_heldMoveRepeatTime = timer + HELD_MOVE_DELAY;
+				}
 				addEvent(event.kbd);
+			}
+			break;
+		case Common::EVENT_KEYUP:
+			if (event.kbd.keycode == _heldMoveKey.keycode)
+				_heldMoveKey = Common::KeyState();
 			break;
 		case Common::EVENT_MOUSEMOVE:
-			_mousePos = event.mouse;
+			mapMouse(event.mouse);
 #ifdef USE_TTS
 			_vm->_mouseMoved = true;
 #endif
 			break;
 		case Common::EVENT_LBUTTONDOWN:
+			if (!mapMouse(event.mouse))
+				break;
 			_mousePressed = true;
 			addEvent(true, false);
 			return;
 		case Common::EVENT_RBUTTONDOWN:
+			if (!mapMouse(event.mouse))
+				break;
 			_mousePressed = true;
 			addEvent(false, true);
 			return;
+		case Common::EVENT_CUSTOM_ENGINE_ACTION_START:
+			// XeenDS: A/B buttons in dual-screen mode
+			if (dualScreenActive()) {
+				DualScreen &dual = *g_vm->_dualScreen;
+				if (event.customType == DualScreen::kActionPadConfirm) {
+					Common::Point pt;
+					switch (dual.handleConfirm(pt)) {
+					case DualScreen::kConfirmClick:
+						_mousePos = pt;
+						addEvent(true, false);
+						return;
+					case DualScreen::kConfirmAction:
+						addEvent(Common::KeyState(Common::KEYCODE_SPACE, ' '));
+						break;
+					default:
+						break;
+					}
+				} else if (event.customType == DualScreen::kActionPadBack) {
+					if (!dual.handleBack())
+						addEvent(Common::KeyState(Common::KEYCODE_ESCAPE, Common::ASCII_ESCAPE));
+				}
+			}
+			break;
 		case Common::EVENT_LBUTTONUP:
 		case Common::EVENT_RBUTTONUP:
 			_mousePressed = false;
@@ -109,6 +179,23 @@ void EventsManager::pollEvents() {
  			break;
 		}
 	}
+}
+
+bool EventsManager::isMoveKey(Common::KeyCode keycode) {
+	return keycode == Common::KEYCODE_UP || keycode == Common::KEYCODE_DOWN ||
+		keycode == Common::KEYCODE_LEFT || keycode == Common::KEYCODE_RIGHT;
+}
+
+void EventsManager::repeatHeldMoveKey() {
+	if (_heldMoveKey.keycode == Common::KEYCODE_INVALID || !_pendingEvents.empty())
+		return;
+
+	const uint32 timer = g_system->getMillis();
+	if ((int32)(timer - _heldMoveRepeatTime) < 0)
+		return;
+
+	_heldMoveRepeatTime = timer + HELD_MOVE_INTERVAL;
+	addEvent(_heldMoveKey);
 }
 
 void EventsManager::pollEventsAndWait() {

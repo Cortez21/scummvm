@@ -22,6 +22,7 @@
 #include "mm/xeen/interface_scene.h"
 #include "mm/xeen/dialogs/dialogs_message.h"
 #include "mm/xeen/resources.h"
+#include "mm/xeen/xeends_profile.h"
 #include "mm/xeen/xeen.h"
 
 namespace MM {
@@ -410,6 +411,7 @@ InterfaceScene::InterfaceScene(XeenEngine *vm): _vm(vm) {
 }
 
 void InterfaceScene::drawScene() {
+	XEENDS_PROF_SCOPE(kDrawScene);
 	Map &map = *_vm->_map;
 	Scripts &scripts = *_vm->_scripts;
 

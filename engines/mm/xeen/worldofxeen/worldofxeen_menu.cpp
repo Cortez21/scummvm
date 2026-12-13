@@ -194,6 +194,8 @@ void MainMenuContainer::execute() {
 		draw();
 		if (_dialog) {
 			_dialog->draw();
+			// XeenDS: the dialog only polls its buttons when an event arrives
+			DualScreen::noteActiveContainer(_dialog);
 #ifdef USE_TTS
 			_dialog->checkHoverOverButton();
 #endif

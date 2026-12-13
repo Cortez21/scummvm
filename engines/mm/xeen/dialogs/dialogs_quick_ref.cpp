@@ -34,6 +34,37 @@ static const uint8 kQuickRefLowerHeaderCount = 3;
 
 #endif
 
+/**
+ * XeenDS: the chart is 320 pixels wide, wider than a DS screen. In dual-screen
+ * mode it is drawn in a 256 pixel wide window with the columns moved closer
+ * together (English text only; the tab stops are those of the English strings).
+ */
+static const int kCompactWidth = 256;
+
+static Common::String compactTabs(const char *src) {
+	static const int TABS[][2] = {
+		{   7,   1 }, {  27,  14 }, { 110,  86 }, { 140, 109 }, { 160, 127 },
+		{ 170, 132 }, { 176, 132 }, { 208, 159 }, { 212, 159 }, { 241, 184 },
+		{ 247, 186 }, { 270, 210 }, {  64,  40 }, { 144, 120 }, { 224, 200 }
+	};
+	Common::String result;
+	for (const char *p = src; *p; ++p) {
+		result += *p;
+		if (*p == '\t' && Common::isDigit(p[1]) && Common::isDigit(p[2]) && Common::isDigit(p[3])) {
+			int pos = (p[1] - '0') * 100 + (p[2] - '0') * 10 + (p[3] - '0');
+			for (uint idx = 0; idx < ARRAYSIZE(TABS); ++idx) {
+				if (TABS[idx][0] == pos) {
+					pos = TABS[idx][1];
+					break;
+				}
+			}
+			result += Common::String::format("%03d", pos);
+			p += 3;
+		}
+	}
+	return result;
+}
+
 void QuickReferenceDialog::show(XeenEngine *vm) {
 	QuickReferenceDialog *dlg = new QuickReferenceDialog(vm);
 	dlg->execute();
@@ -67,13 +98,18 @@ void QuickReferenceDialog::execute() {
 
 	events.setCursor(0);
 
+	const bool compact = _vm->_dualScreen && _vm->_dualScreen->isEnabled() &&
+		_vm->getLanguage() == Common::EN_ANY;
+	const Common::String lineFormat = compact ? compactTabs(Res.QUICK_REF_LINE) : Common::String(Res.QUICK_REF_LINE);
+	const Common::String chartFormat = compact ? compactTabs(Res.QUICK_REFERENCE) : Common::String(Res.QUICK_REFERENCE);
+
 	uint partySize = combat._globalCombat == 2 ? combat._combatParty.size() : party._activeParty.size();
 	for (uint idx = 0; idx < partySize; ++idx) {
 		Character &c = combat._globalCombat == 2 ? *combat._combatParty[idx] :
 			party._activeParty[idx];
 		const char **tmpConditions = c._sex == FEMALE ? (const char **)Res.CONDITION_NAMES_F : (const char **)Res.CONDITION_NAMES_M;
 		Condition condition = c.worstCondition();
-		lines[idx] = Common::String::format(Res.QUICK_REF_LINE,
+		lines[idx] = Common::String::format(lineFormat.c_str(),
 			idx * 10 + 24, idx + 1, c._name.c_str(),
 			Res.CLASS_NAMES[c._class][0], Res.CLASS_NAMES[c._class][1], Res.CLASS_NAMES[c._class][2],
 			c.statColor(c.getCurrentLevel(), c._level._permanent), c._level._permanent,
@@ -87,7 +123,7 @@ void QuickReferenceDialog::execute() {
 	}
 
 	int food = (party._food / party._activeParty.size()) / 3;
-	Common::String msg = Common::String::format(Res.QUICK_REFERENCE,
+	Common::String msg = Common::String::format(chartFormat.c_str(),
 		lines[0].c_str(), lines[1].c_str(), lines[2].c_str(),
 		lines[3].c_str(), lines[4].c_str(), lines[5].c_str(),
 		lines[6].c_str(), lines[7].c_str(),
@@ -97,6 +133,13 @@ void QuickReferenceDialog::execute() {
 
 	Window &w = windows[24];
 	bool windowOpen = w._enabled;
+	const Common::Rect oldBounds = w.getBounds();
+	if (compact) {
+		const int left = (oldBounds.left + oldBounds.right - kCompactWidth) / 2;
+		w.setBounds(Common::Rect(left, oldBounds.top, left + kCompactWidth, oldBounds.bottom));
+		if (windowOpen)
+			w.frame();
+	}
 	if (!windowOpen)
 		w.open();
 
@@ -122,6 +165,11 @@ void QuickReferenceDialog::execute() {
 
 	if (!windowOpen)
 		w.close();
+	if (compact) {
+		w.setBounds(oldBounds);
+		if (windowOpen)
+			w.frame();	// the caller redraws the contents
+	}
 }
 
 #ifdef USE_TTS

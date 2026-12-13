@@ -22,6 +22,7 @@
 #ifndef XEEN_DIALOGS_MAP_H
 #define XEEN_DIALOGS_MAP_H
 
+#include "common/keyboard.h"
 #include "mm/xeen/dialogs/dialogs.h"
 
 namespace MM {
@@ -31,13 +32,49 @@ class XeenEngine;
 
 class MapDialog: public ButtonContainer {
 private:
+	/**
+	 * XeenDS: a landmark shown on the advanced city map
+	 */
+	struct CityIcon {
+		int8 _x, _y;
+		byte _kind;
+	};
+private:
 	int _animFrame;
 	SpriteResource _globalSprites;
 	Common::Point _pt, _arrowPt;
 	bool _frameEndFlag;
+	bool _cityMap;			// XeenDS: advanced city map in use
+	Common::Rect _cityBounds;	// XeenDS: maze cells the town covers
+	Common::Array<CityIcon> _cityIcons;
 private:
 	MapDialog(XeenEngine *vm) : ButtonContainer(vm),
-		_animFrame(0), _frameEndFlag(false) {}
+		_animFrame(0), _frameEndFlag(false), _cityMap(false) {}
+
+	/**
+	 * XeenDS: whether the current map is a town the advanced map applies to
+	 */
+	bool isTownMap() const;
+
+	/**
+	 * XeenDS: sets up the town bounds and the landmarks already explored
+	 */
+	void setupCityMap();
+
+	/**
+	 * XeenDS: keeps the view centre inside the town
+	 */
+	void clampCityView();
+
+	/**
+	 * XeenDS: draws the landmarks and the party arrow over the town map
+	 */
+	void drawCityOverlay();
+
+	/**
+	 * XeenDS: handles a key on the advanced city map. Returns true to close it
+	 */
+	bool handleCityKey(const Common::KeyState &keyState);
 
 	/**
 	 * Draws the map contents when outdoors

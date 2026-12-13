@@ -32,6 +32,7 @@
 #include "backends/saves/default/default-saves.h"
 
 #include "common/savefile.h"
+#include "common/bufferedstream.h"
 #include "common/util.h"
 #include "common/fs.h"
 #include "common/archive.h"
@@ -167,7 +168,16 @@ Common::OutSaveFile *DefaultSaveFileManager::openForSaving(const Common::String 
 	Common::SeekableWriteStream *const sf = fileNode.createWriteStream(false);
 	if (!sf)
 		return nullptr;
+#ifdef __DS__
+	// XeenDS: zlib on the 67 MHz ARM9 and many small unbuffered SD writes
+	// froze the game for seconds on every save. Store saves uncompressed
+	// (loading detects either) and write them in large blocks.
+	(void)compress;
+	Common::OutSaveFile *const result = new Common::OutSaveFile(
+		Common::wrapBufferedWriteStream(sf, 64 * 1024));
+#else
 	Common::OutSaveFile *const result = new Common::OutSaveFile(compress ? Common::wrapCompressedWriteStream(sf) : sf);
+#endif
 
 	// Add file to cache now that it exists.
 	_saveFileCache[filename] = Common::FSNode(fileNode.getPath());

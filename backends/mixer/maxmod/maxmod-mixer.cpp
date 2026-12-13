@@ -33,6 +33,8 @@
 #include <nds.h>
 #include <maxmod9.h>
 
+#include "backends/platform/ds/xeends-profile.h"
+
 MaxModMixerManager::MaxModMixerManager(int freq, int bufSize)
 	:
 	_freq(freq),
@@ -51,7 +53,9 @@ MaxModMixerManager::~MaxModMixerManager() {
 mm_word on_stream_request( mm_word length, mm_addr dest, mm_stream_formats format ) {
 	Audio::MixerImpl *mixer = (Audio::MixerImpl *)g_system->getMixer();
 	assert(mixer);
+	XEENDS_PROF_BEGIN(profMix);
 	mixer->mixCallback((byte *)dest, length * 4);
+	XEENDS_PROF_END(kAudioMix, profMix);
 	return length;
 }
 
@@ -93,6 +97,9 @@ int MaxModMixerManager::resumeAudio() {
 }
 
 void MaxModMixerManager::updateAudio() {
+#ifdef XEENDS_PROFILE
+	XeenDSProfile::audioPolled();
+#endif
 	if (!_audioSuspended)
 		mmStreamUpdate();
 }

@@ -21,12 +21,18 @@
 
 #define FORBIDDEN_SYMBOL_EXCEPTION_time_h
 #define FORBIDDEN_SYMBOL_EXCEPTION_printf
+#define FORBIDDEN_SYMBOL_EXCEPTION_getcwd
+#define FORBIDDEN_SYMBOL_EXCEPTION_unistd_h
 
 #include <portdefs.h> // Protect uintXX typedefs
 #include <nds.h>
 #include <filesystem.h>
 
 #include "backends/platform/ds/osystem_ds.h"
+#include "backends/platform/ds/xeends-profile.h"
+
+#include <sys/param.h>
+#include <unistd.h>
 
 #include "common/config-manager.h"
 #include "common/translation.h"
@@ -45,15 +51,18 @@
 OSystem_DS *OSystem_DS::_instance = NULL;
 
 OSystem_DS::OSystem_DS()
-	: _eventSource(NULL), _engineRunning(false), _disableCursorPalette(true),
+	: _eventSource(NULL), _engineRunning(false), _topImage(nullptr), _topImageActive(false),
+	  _topImageDirty(false), _topPaletteDirty(false), _topConsoleVisible(false), _topBg(-1), _savedDispcntSub(0), _disableCursorPalette(true),
 	_currentState(), _oldState(), _hiresHack(false), _screenChangeID(0),
 	_transactionMode(kTransactionNone),
-	_paletteDirty(false), _cursorDirty(false), _overlayInGUI(false),
+	_paletteDirty(false), _cursorDirty(false), _presentDirty(true), _lastPresentMs(0), _overlayInGUI(false),
 	_pfCLUT8(Graphics::PixelFormat::createFormatCLUT8()),
 	_pfABGR1555(Graphics::PixelFormat(2, 5, 5, 5, 1, 0, 5, 10, 15)),
 	_callbackTimer(10), _currentTimeMillis(0), _subScreenActive(true)
 {
 	_instance = this;
+	for (int i = 0; i < 4; ++i)
+		_mainScreenState[i] = _subScreenState[i] = -0x7fffffff;
 
 	nitroFSInit(NULL);
 
@@ -86,7 +95,16 @@ void OSystem_DS::initBackend() {
 	_eventSource = new DSEventSource();
 	_eventManager = new DSEventManager(_eventSource);
 
-	_savefileManager = new DefaultSaveFileManager();
+	// XeenDS: without a savepath, saves went to an empty path and failed.
+	// Default to a "saves" folder next to the .nds (the current directory).
+	{
+		char cwd[MAXPATHLEN];
+		Common::String savePath = getcwd(cwd, sizeof(cwd)) ? Common::String(cwd) : Common::String("sd:/xeends");
+		if (!savePath.hasSuffix("/"))
+			savePath += "/";
+		savePath += "saves";
+		_savefileManager = new DefaultSaveFileManager(Common::Path(savePath, '/'));
+	}
 	_timerManager = new DefaultTimerManager();
 	timerStart(0, ClockDivider_1, (u16)TIMER_FREQ(1000), timerTickHandler);
 
@@ -116,7 +134,9 @@ void OSystem_DS::delayMillis(uint msecs) {
 	if (_mixerManager)
 		((MaxModMixerManager *)_mixerManager)->updateAudio();
 
+	XEENDS_PROF_BEGIN(profIdle);
 	while (st + msecs >= getMillis());
+	XEENDS_PROF_END(kIdle, profIdle);
 }
 
 void OSystem_DS::doTimerCallback(int interval) {

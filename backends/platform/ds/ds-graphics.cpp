@@ -23,6 +23,9 @@
 #include <nds.h>
 
 #include "backends/platform/ds/osystem_ds.h"
+#include "backends/events/ds/ds-events.h"
+#include "backends/platform/ds/xeends-profile.h"
+#include "backends/platform/ds/dual-top.h"
 #include "backends/platform/ds/gfx/banner.h"
 
 #include "common/translation.h"
@@ -88,6 +91,8 @@ void setShakePos(int shakeXOffset, int shakeYOffset) {
 }
 
 void VBlankHandler(void) {
+	sampleKeysFromVBlank();
+
 	int xCenter = subScTargetX + ((subScreenWidth >> 1) << 8);
 	int yCenter = subScTargetY + ((subScreenHeight >> 1) << 8);
 
@@ -205,6 +210,11 @@ void OSystem_DS::initGraphics() {
 }
 
 void OSystem_DS::setMainScreen(int32 x, int32 y, int32 sx, int32 sy) {
+	// XeenDS: this runs every VBlank; only a real change needs a present
+	if (_mainScreenState[0] != x || _mainScreenState[1] != y || _mainScreenState[2] != sx || _mainScreenState[3] != sy) {
+		_mainScreenState[0] = x; _mainScreenState[1] = y; _mainScreenState[2] = sx; _mainScreenState[3] = sy;
+		_presentDirty = true;
+	}
 	if (_screen) {
 		_screen->setScalef(sx, sy);
 		_screen->setScrollf(x, y);
@@ -212,6 +222,11 @@ void OSystem_DS::setMainScreen(int32 x, int32 y, int32 sx, int32 sy) {
 }
 
 void OSystem_DS::setSubScreen(int32 x, int32 y, int32 sx, int32 sy) {
+	// XeenDS: this runs every VBlank; only a real change needs a present
+	if (_subScreenState[0] != x || _subScreenState[1] != y || _subScreenState[2] != sx || _subScreenState[3] != sy) {
+		_subScreenState[0] = x; _subScreenState[1] = y; _subScreenState[2] = sx; _subScreenState[3] = sy;
+		_presentDirty = true;
+	}
 #ifdef DISABLE_TEXT_CONSOLE
 	if (_subScreen) {
 		_subScreen->setScalef(sx, sy);
@@ -225,6 +240,7 @@ bool OSystem_DS::hasFeature(Feature f) {
 }
 
 void OSystem_DS::setFeatureState(Feature f, bool enable) {
+	_presentDirty = true; // XeenDS
 	if (f == kFeatureCursorPalette) {
 		_disableCursorPalette = !enable;
 		_cursorDirty = true;
@@ -243,9 +259,23 @@ void OSystem_DS::setFeatureState(Feature f, bool enable) {
 				_keyboard->init(0, 21, 1, false);
 			}
 #endif
+			if (_topImageActive) {
+				// The keyboard shares sub VRAM with the top image: reload it.
+				// Its 256x512 map (map base 21) lies inside the top image's
+				// bitmap and keyboardInit only fills the keyboard rows: clear
+				// the rest, or image bytes show up as garbage tiles above it.
+				bgHide(_topBg);
+				dmaFillHalfWords(0, BG_MAP_RAM_SUB(21), 32 * 64 * 2);
+				_keyboard->init(0, 21, 1, false);
+			}
 			_keyboard->show();
 		} else if (_keyboard->isVisible()) {
 			_keyboard->hide();
+			if (_topImageActive) {
+				// The keyboard reused the top screen VRAM: rebuild it
+				applyTopDisplay();
+				_topImageDirty = true;
+			}
 #ifdef DISABLE_TEXT_CONSOLE
 			if (_subScreen) {
 				_subScreen->reset();
@@ -254,7 +284,7 @@ void OSystem_DS::setFeatureState(Feature f, bool enable) {
 			} else if (_banner) {
 				_banner->show();
 			}
-			_subScreenActive = true;
+			_subScreenActive = !_topImageActive;
 #endif
 			setSwapLCDs(false);
 		}
@@ -270,6 +300,7 @@ bool OSystem_DS::getFeatureState(Feature f) {
 }
 
 void OSystem_DS::setSwapLCDs(bool swap) {
+	_presentDirty = true; // XeenDS
 	if (swap) {
 		lcdMainOnTop();
 		_eventSource->handleTouch(false);
@@ -365,6 +396,7 @@ void OSystem_DS::initSize(uint width, uint height, const Graphics::PixelFormat *
 }
 
 OSystem::TransactionError OSystem_DS::endGFXTransaction() {
+	_presentDirty = true; // XeenDS
 	assert(_transactionMode == kTransactionActive);
 
 	uint transactionError = OSystem::kTransactionSuccess;
@@ -428,7 +460,7 @@ OSystem::TransactionError OSystem_DS::endGFXTransaction() {
 	}
 
 #ifdef DISABLE_TEXT_CONSOLE
-	if (setupNewGameScreen || bannerChanged) {
+	if ((setupNewGameScreen || bannerChanged) && !_topImageActive) {
 		if (_subScreen && _subScreenActive)
 			_subScreen->reset();
 		delete _subScreen;
@@ -476,6 +508,7 @@ int16 OSystem_DS::getWidth() {
 }
 
 void OSystem_DS::setPalette(const byte *colors, uint start, uint num) {
+	_presentDirty = true; // XeenDS
 	for (unsigned int r = start; r < start + num; r++) {
 		int red = *colors;
 		int green = *(colors + 1);
@@ -491,6 +524,7 @@ void OSystem_DS::setPalette(const byte *colors, uint start, uint num) {
 }
 
 void OSystem_DS::setCursorPalette(const byte *colors, uint start, uint num) {
+	_presentDirty = true; // XeenDS
 
 	for (unsigned int r = start; r < start + num; r++) {
 		int red = *colors;
@@ -514,11 +548,28 @@ void OSystem_DS::grabPalette(unsigned char *colors, uint start, uint num) const 
 }
 
 void OSystem_DS::copyRectToScreen(const void *buf, int pitch, int x, int y, int w, int h) {
+	_presentDirty = true; // XeenDS
 	_framebuffer.copyRectToSurface(buf, pitch, x, y, w, h);
 }
 
 void OSystem_DS::updateScreen() {
+	// XeenDS: engines such as Xeen call updateScreen() every few milliseconds
+	// even when nothing changed. Waiting for VBlank each time wastes CPU, so
+	// skip unchanged frames (with a periodic refresh as a safety net).
+	const uint32 nowMs = getMillis();
+	if (!_presentDirty && (nowMs - _lastPresentMs) < 250) {
+#ifdef XEENDS_PROFILE
+		XeenDSProfile::countSkippedPresent();
+#endif
+		return;
+	}
+	_presentDirty = false;
+	_lastPresentMs = nowMs;
+
+	XEENDS_PROF_BEGIN(profVbl);
 	swiWaitForVBlank();
+	XEENDS_PROF_END(kVBlankWait, profVbl);
+	XEENDS_PROF_BEGIN(profScr);
 	bgUpdate();
 
 	if (_cursorDirty) {
@@ -529,6 +580,7 @@ void OSystem_DS::updateScreen() {
 	       SpriteColorFormat_Bmp, _cursorSprite, 0, false, !_cursorVisible, false, false, false);
 	oamUpdate(&oamMain);
 
+	const bool paletteChanged = _paletteDirty;
 	if (_paletteDirty) {
 		DC_FlushRange(_palette, 256 * 2);
 		dmaCopyHalfWords(3, _palette, BG_PALETTE, 256 * 2);
@@ -550,13 +602,147 @@ void OSystem_DS::updateScreen() {
 			_subScreen->update();
 #endif
 	}
+
+	if (_topImageActive && (_topImageDirty || _topPaletteDirty || paletteChanged))
+		uploadTopImage(paletteChanged);
+
+	XEENDS_PROF_END(kScreenUpload, profScr);
+#ifdef XEENDS_PROFILE
+	XeenDSProfile::tick();
+#endif
+}
+
+// XeenDS: engine-provided top screen image ------------------------------------
+
+namespace DS {
+
+void setTopScreenImage(const byte *pixels, int pitch) {
+	OSystem_DS::instance()->setTopScreenImage(pixels, pitch);
+}
+
+void releaseTopScreen() {
+	OSystem_DS::instance()->releaseTopScreen();
+}
+
+} // End of namespace DS
+
+void OSystem_DS::applyTopDisplay() {
+	// Sub engine: BG3 = 256x192 8-bit bitmap using the game palette, at VRAM C
+	// + 32 KB; in debug builds BG1 is the text console (tiles at +0, map at
+	// +30 KB), shown instead of the image.
+	videoSetModeSub(MODE_5_2D);
+	vramSetBankC(VRAM_C_SUB_BG_0x06200000);
+	_topBg = bgInitSub(3, BgType_Bmp8, BgSize_B8_256x256, 2, 0);
+	bgSetPriority(_topBg, 3);
+	if (_topConsoleVisible)
+		REG_DISPCNT_SUB |= DISPLAY_BG1_ACTIVE;
+	else
+		REG_DISPCNT_SUB |= DISPLAY_BG3_ACTIVE;
+	bgUpdate();
+	_topImageDirty = _topPaletteDirty = true;
+}
+
+void OSystem_DS::activateTopImage() {
+	_savedDispcntSub = REG_DISPCNT_SUB;
+#ifdef DISABLE_TEXT_CONSOLE
+	if (_subScreen) {
+		_subScreen->hide();
+		_subScreen->reset();
+		delete _subScreen;
+		_subScreen = nullptr;
+	}
+	if (_banner) {
+		_banner->hide();
+		delete _banner;
+		_banner = nullptr;
+	}
+#endif
+	_subScreenActive = false;
+	_topImageActive = true;
+	// The debug console's colours, to restore while it is shown
+	memcpy(_consolePalette, BG_PALETTE_SUB, sizeof(_consolePalette));
+	if (!_keyboard->isVisible())
+		applyTopDisplay();
+}
+
+void OSystem_DS::setTopScreenImage(const byte *pixels, int pitch) {
+	if (!_topImage)
+		_topImage = (u8 *)malloc(256 * 192);
+	if (!_topImage)
+		return;
+	for (int y = 0; y < 192; ++y)
+		memcpy(_topImage + y * 256, pixels + y * pitch, 256);
+
+	if (!_topImageActive)
+		activateTopImage();
+	_topImageDirty = true;
+	_presentDirty = true;
+}
+
+void OSystem_DS::uploadTopImage(bool paletteChanged) {
+	if (_keyboard->isVisible() || _topBg < 0 || _topConsoleVisible || !_topImage)
+		return;
+
+	if (paletteChanged || _topPaletteDirty) {
+		// _palette was flushed by updateScreen
+		dmaCopyHalfWords(3, _palette, BG_PALETTE_SUB, 256 * 2);
+		_topPaletteDirty = false;
+	}
+	if (_topImageDirty) {
+		DC_FlushRange(_topImage, 256 * 192);
+		dmaCopyWords(3, _topImage, bgGetGfxPtr(_topBg), 256 * 192);
+		_topImageDirty = false;
+	}
+}
+
+void OSystem_DS::releaseTopScreen() {
+	if (!_topImageActive)
+		return;
+	_topImageActive = false;
+	if (_topBg >= 0)
+		bgHide(_topBg);
+	_topBg = -1;
+	REG_DISPCNT_SUB = _savedDispcntSub;
+	free(_topImage);
+	_topImage = nullptr;
+	_subScreenActive = true;
+#ifdef DISABLE_TEXT_CONSOLE
+	// Release builds show the banner on the top screen outside the game
+	if (!_banner && !_subScreen) {
+		REG_DISPCNT_SUB &= ~DISPLAY_BG3_ACTIVE; // stale direct-colour bitmap
+		_banner = new DS::TiledBackground(bannerTiles, bannerTilesLen, bannerMap, bannerMapLen, 1, true, 30, 0);
+		_banner->update();
+	}
+#endif
+	_presentDirty = true;
+}
+
+void OSystem_DS::toggleTopConsole() {
+#ifndef DISABLE_TEXT_CONSOLE
+	_topConsoleVisible = !_topConsoleVisible;
+	if (_topImageActive) {
+		// Show either the console or the image: they share the sub palette
+		if (_topConsoleVisible) {
+			REG_DISPCNT_SUB &= ~DISPLAY_BG3_ACTIVE;
+			memcpy(BG_PALETTE_SUB, _consolePalette, sizeof(_consolePalette));
+			REG_DISPCNT_SUB |= DISPLAY_BG1_ACTIVE;
+		} else {
+			REG_DISPCNT_SUB &= ~DISPLAY_BG1_ACTIVE;
+			REG_DISPCNT_SUB |= DISPLAY_BG3_ACTIVE;
+			_topImageDirty = _topPaletteDirty = true;
+			_presentDirty = true;
+		}
+	}
+#endif
 }
 
 void OSystem_DS::setShakePos(int shakeXOffset, int shakeYOffset) {
+	_presentDirty = true; // XeenDS
 	DS::setShakePos(shakeXOffset, shakeYOffset);
 }
 
 void OSystem_DS::showOverlay(bool inGUI) {
+	_presentDirty = true; // XeenDS
 	assert(_overlayScreen);
 	_overlayInGUI = inGUI;
 	_overlayScreen->reset();
@@ -564,6 +750,7 @@ void OSystem_DS::showOverlay(bool inGUI) {
 }
 
 void OSystem_DS::hideOverlay() {
+	_presentDirty = true; // XeenDS
 	assert(_overlayScreen);
 	_overlayInGUI = false;
 	_overlayScreen->hide();
@@ -575,6 +762,7 @@ bool OSystem_DS::isOverlayVisible() const {
 }
 
 void OSystem_DS::clearOverlay() {
+	_presentDirty = true; // XeenDS
 	memset(_overlay.getPixels(), 0, _overlay.pitch * _overlay.h);
 }
 
@@ -590,6 +778,7 @@ void OSystem_DS::grabOverlay(Graphics::Surface &surface) {
 }
 
 void OSystem_DS::copyRectToOverlay(const void *buf, int pitch, int x, int y, int w, int h) {
+	_presentDirty = true; // XeenDS
 	_overlay.copyRectToSurface(buf, pitch, x, y, w, h);
 }
 
@@ -613,12 +802,14 @@ Common::Point OSystem_DS::transformPoint(int16 x, int16 y) {
 }
 
 bool OSystem_DS::showMouse(bool visible) {
+	_presentDirty = true; // XeenDS
 	const bool last = _cursorVisible;
 	_cursorVisible = visible;
 	return last;
 }
 
 void OSystem_DS::warpMouse(int x, int y) {
+	_presentDirty = true; // XeenDS
 	if (_overlayInGUI || !_screen)
 		_cursorPos = Common::Point(x, y);
 	else
@@ -626,6 +817,7 @@ void OSystem_DS::warpMouse(int x, int y) {
 }
 
 void OSystem_DS::setMouseCursor(const void *buf, uint w, uint h, int hotspotX, int hotspotY, u32 keycolor, const Graphics::PixelFormat *format, const byte *mask, frac_t scaleX, frac_t scaleY) {
+	_presentDirty = true; // XeenDS
 	if (!buf || w == 0 || h == 0)
 		return;
 
@@ -684,6 +876,7 @@ Graphics::Surface *OSystem_DS::lockScreen() {
 }
 
 void OSystem_DS::unlockScreen() {
+	_presentDirty = true; // XeenDS
 	// No need to do anything here.  The screen will be updated in updateScreen().
 }
 

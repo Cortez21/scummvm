@@ -24,11 +24,45 @@
 #include "mm/xeen/dialogs/dialogs_exchange.h"
 #include "mm/xeen/dialogs/dialogs_items.h"
 #include "mm/xeen/dialogs/dialogs_quick_ref.h"
+#include "mm/xeen/dual_screen.h"
 #include "mm/xeen/resources.h"
 #include "mm/xeen/xeen.h"
 
 namespace MM {
 namespace Xeen {
+
+/*
+ * XeenDS: on two 256-pixel wide screens the dialog is laid out to fit one
+ * screen: the four stat columns are packed closer, rows are 20 pixels apart
+ * and the Item/Quick/Exch/Exit buttons form a row below them instead of a
+ * column on the right (the original needs 320 pixels).
+ */
+static const int kCompactWidth = 256;
+static const int kCompactHeight = 148;	// above the party portraits
+static const int COMPACT_COL_X[4] = { 8, 56, 104, 166 };
+static const int COMPACT_ROW_Y[5] = { 18, 38, 58, 78, 98 };
+static const int COMPACT_ACTION_X[4] = { 8, 68, 128, 188 };
+static const int kCompactActionY = 120;
+
+static const char *const COMPACT_CHARACTER_TEMPLATE =
+	"\x1\f00\r\x3l\t027\v012Mgt\t075Acy\t123H.P.\t185Exp."
+	"\t027\v032Int\t075Lck\t123S.P.\t027\v052Per\t075Age"
+	"\t123Resis\t185Gems\t027\v072End\t075Lvl\t123Skills"
+	"\t185Food\t027\v092Spd\t075AC\t123Awrds\t185Cond"
+	"\t027\v118\f37I\fdtem\t087\f37Q\fduick\t147\f37E\fdxch\t207Exit\x3l%s";
+
+static const char *const COMPACT_CHARACTER_DETAILS =
+	"\x3l\v032\t185%s\t000\v002%s : %s %s %s"
+	"\x3r\t048\v022\f%02u%u\fd\t096\f%02u%u\fd"
+	"\x3l\t123\f%02u%d\fd\t185\f15%u\fd\x3r"
+	"\t048\v042\f%02u%u\fd\t096\f%02u%u\fd"
+	"\x3l\t123\f%02u%u\fd\t185\f15%u\fd"
+	"\x3r\t048\v062\f%02u%u\fd\t096\f%02u%u\fd"
+	"\x3l\t123\f15%u\fd\t185\f15%u\fd"
+	"\x3r\t048\v082\f%02u%u\fd\t096\f%02u%u\fd"
+	"\x3l\t123\f15%u\fd\t185\f15%u day%s\fd"
+	"\x3r\t048\v102\f%02u%u\fd\t096\f%02u%u\fd"
+	"\x3l\t123\f15%u\fd\t185\f%02u%s%s%s%s%s\fd";
 
 #ifdef USE_TTS
 
@@ -83,19 +117,25 @@ void CharacterInfo::execute(int charIndex) {
 	bool redrawFlag = true;
 	Mode oldMode = _vm->_mode;
 	_vm->_mode = MODE_CHARACTER_INFO;
+	_compact = _vm->_dualScreen && _vm->_dualScreen->isEnabled() &&
+		_vm->getLanguage() == Common::EN_ANY;
 	loadDrawStructs();
 	addButtons();
 
 	Character *c = (oldMode != MODE_COMBAT) ? &party._activeParty[charIndex] : combat._combatParty[charIndex];
 	intf.highlightChar(charIndex);
 	Window &w = windows[24];
+	const Common::Rect oldBounds = w.getBounds();
+	if (_compact)
+		w.setBounds(Common::Rect(0, 0, kCompactWidth, kCompactHeight));
 	w.open();
 
 	do {
 		if (redrawFlag) {
 			Common::String charDetails = loadCharacterDetails(*c);
 			Common::String ttsMessage;
-			w.writeString(Common::String::format(Res.CHARACTER_TEMPLATE, charDetails.c_str()), false, &ttsMessage);
+			w.writeString(Common::String::format(_compact ? COMPACT_CHARACTER_TEMPLATE : Res.CHARACTER_TEMPLATE,
+				charDetails.c_str()), false, &ttsMessage);
 #ifdef USE_TTS
 			speakText(ttsMessage);
 #endif
@@ -256,6 +296,8 @@ void CharacterInfo::execute(int charIndex) {
 	} while (!_vm->shouldExit());
 exit:
 	w.close();
+	if (_compact)
+		w.setBounds(oldBounds);
 	intf.unhighlightChar();
 	_vm->_mode = oldMode;
 	_vm->_combat->_itemFlag = false;
@@ -287,12 +329,43 @@ void CharacterInfo::loadDrawStructs() {
 	_drawList[22] = DrawStruct(44, 277, 67);
 	_drawList[23] = DrawStruct(46, 277, 99);
 
+	if (_compact) {
+		// Same frames, at the compact positions (drawn 8 pixels up/left of the buttons)
+		for (int idx = 0; idx < 20; ++idx)
+			_drawList[idx] = DrawStruct(idx * 2, COMPACT_COL_X[idx / 5] - 8, COMPACT_ROW_Y[idx % 5] - 8);
+		for (int idx = 0; idx < 4; ++idx)
+			_drawList[20 + idx] = DrawStruct(40 + idx * 2, COMPACT_ACTION_X[idx] - 8, kCompactActionY - 8);
+	}
+
 	_iconSprites.load("view.icn");
 	for (int idx = 0; idx < 24; ++idx)
 		_drawList[idx]._sprites = &_iconSprites;
 }
 
 void CharacterInfo::addButtons() {
+	if (_compact) {
+		static const int TTS_INDEXES[20] = {
+			kCharacterInfoMight, kCharacterInfoIntellect, kCharacterInfoPersonality, kCharacterInfoEndurance, kCharacterInfoSpeed,
+			kCharacterInfoAccuracy, kCharacterInfoLuck, kCharacterInfoAge, kCharacterInfoLevel, kCharacterInfoAC,
+			kCharacterInfoHP, kCharacterInfoSP, kCharacterInfoResistances, kCharacterInfoSkills, kCharacterInfoAwards,
+			kCharacterInfoExperience, kCharacterInfoPartyGold, kCharacterInfoPartyGems, kCharacterInfoPartyFood, kCharacterInfoCondition
+		};
+		for (int idx = 0; idx < 20; ++idx) {
+			const int x = COMPACT_COL_X[idx / 5], y = COMPACT_ROW_Y[idx % 5];
+			addButton(Common::Rect(x, y, x + 24, y + 20), 1001 + idx, &_iconSprites, TTS_INDEXES[idx]);
+		}
+
+		const int keys[4] = { Res.KeyConstants.DialogsCharInfo.KEY_ITEM, Res.KeyConstants.DialogsCharInfo.KEY_QUICK,
+			Res.KeyConstants.DialogsCharInfo.KEY_EXCHANGE, Common::KEYCODE_ESCAPE };
+		const int ttsIndexes[4] = { kCharacterInfoItem, kCharacterInfoQuickRef, kCharacterInfoExchange, kCharacterInfoExit };
+		for (int idx = 0; idx < 4; ++idx) {
+			const int x = COMPACT_ACTION_X[idx];
+			addButton(Common::Rect(x, kCompactActionY, x + 24, kCompactActionY + 20), keys[idx], &_iconSprites, ttsIndexes[idx]);
+		}
+		addPartyButtons(_vm);
+		return;
+	}
+
 	addButton(Common::Rect(10, 24, 34, 44), 1001, &_iconSprites, kCharacterInfoMight);
 	addButton(Common::Rect(10, 47, 34, 67), 1002, &_iconSprites, kCharacterInfoIntellect);
 	addButton(Common::Rect(10, 70, 34, 90), 1003, &_iconSprites, kCharacterInfoPersonality);
@@ -354,8 +427,8 @@ Common::String CharacterInfo::loadCharacterDetails(const Character &c) {
 		c._magicResistance._permanent + c.itemScan(16) + c._magicResistance._temporary;
 	const char **_tmpConditions = c._sex == FEMALE ? (const char **)Res.CONDITION_NAMES_F : (const char **)Res.CONDITION_NAMES_M;
 
-	return Common::String::format(Res.CHARACTER_DETAILS,
-		Res.PARTY_GOLD, c._name.c_str(), Res.SEX_NAMES[c._sex],
+	return Common::String::format(_compact ? COMPACT_CHARACTER_DETAILS : Res.CHARACTER_DETAILS,
+		_compact ? "Gold" : Res.PARTY_GOLD, c._name.c_str(), Res.SEX_NAMES[c._sex],
 		Res.RACE_NAMES[c._race], Res.CLASS_NAMES[c._class],
 		c.statColor(c.getStat(MIGHT), c.getStat(MIGHT, true)), c.getStat(MIGHT),
 		c.statColor(c.getStat(ACCURACY), c.getStat(ACCURACY, true)), c.getStat(ACCURACY),
@@ -388,7 +461,10 @@ void CharacterInfo::showCursor(bool flag) {
 	const int CURSOR_X[5] = { 9, 60, 111, 176, 0 };
 	const int CURSOR_Y[5] = { 23, 46, 69, 92, 115 };
 
-	if (_cursorCell < 20) {
+	if (_cursorCell < 20 && _compact) {
+		_iconSprites.draw(0, flag ? 49 : 48, Common::Point(COMPACT_COL_X[_cursorCell / 5] - 1,
+			COMPACT_ROW_Y[_cursorCell % 5] - 1));
+	} else if (_cursorCell < 20) {
 		_iconSprites.draw(0, flag ? 49 : 48,
 			Common::Point(CURSOR_X[_cursorCell / 5], CURSOR_Y[_cursorCell % 5]));
 	}
@@ -488,6 +564,11 @@ bool CharacterInfo::expandStat(int attrib, const Character &c) {
 	assert(attrib < 20);
 	Common::Rect bounds(STAT_POS[0][attrib], STAT_POS[1][attrib],
 		STAT_POS[0][attrib] + 143, STAT_POS[1][attrib] + 52);
+	if (_compact) {
+		// Beside the stat, within the 256-pixel wide screen
+		const int x = MIN(COMPACT_COL_X[attrib / 5] + 48, kCompactWidth - 143);
+		bounds.moveTo(attrib >= 15 ? 24 : x, COMPACT_ROW_Y[attrib % 5]);
+	}
 	Party &party = *_vm->_party;
 	Windows &windows = *_vm->_windows;
 	uint stat1, stat2;

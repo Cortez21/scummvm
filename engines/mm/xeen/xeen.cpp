@@ -61,6 +61,7 @@ XeenEngine::XeenEngine(OSystem *syst, const MightAndMagicGameDescription *gameDe
 	_sound = nullptr;
 	_spells = nullptr;
 	_windows = nullptr;
+	_dualScreen = nullptr;
 	_noDirectionSense = false;
 	_startupWindowActive = false;
 	_gameMode = GMODE_STARTUP;
@@ -90,6 +91,7 @@ XeenEngine::~XeenEngine() {
 	delete _sound;
 	delete _spells;
 	delete _windows;
+	delete _dualScreen;
 	delete _resources;
 	delete _files;
 	g_vm = nullptr;
@@ -118,8 +120,9 @@ bool XeenEngine::initialize() {
 	_spells = new Spells(this);
 	_windows = new Windows();
 
-	// Set graphics mode
-	initGraphics(SCREEN_WIDTH, SCREEN_HEIGHT);
+	// Set graphics mode (XeenDS: possibly split over two screens)
+	_dualScreen = new DualScreen(this);
+	_dualScreen->initGraphics();
 
 	// Setup mixer
 	syncSoundSettings();
@@ -179,6 +182,10 @@ void XeenEngine::loadSettings() {
 	_extOptions._showItemCosts = ConfMan.hasKey("ShowItemCosts") && ConfMan.getBool("ShowItemCosts");
 	_extOptions._durableArmor = ConfMan.hasKey("DurableArmor") && ConfMan.getBool("DurableArmor");
 	_extOptions._showHpSpBars = ConfMan.hasKey("ShowHpSpBars") && ConfMan.getBool("ShowHpSpBars");
+	_extOptions._numericHp = ConfMan.hasKey("xeends_numeric_hp") && ConfMan.getBool("xeends_numeric_hp");
+	_extOptions._advancedCityMap = ConfMan.hasKey("xeends_city_map") && ConfMan.getBool("xeends_city_map");
+	_extOptions._levelUpIndicator = ConfMan.hasKey("xeends_level_up") && ConfMan.getBool("xeends_level_up");
+	_extOptions._battleXp = ConfMan.hasKey("xeends_battle_xp") && ConfMan.getBool("xeends_battle_xp");
 
 	// If requested, load a savegame instead of showing the intro
 	if (ConfMan.hasKey("save_slot")) {

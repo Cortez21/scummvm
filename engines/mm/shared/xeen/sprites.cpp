@@ -104,10 +104,13 @@ void SpriteResource::load(Common::SeekableReadStream &f) {
 	f.seek(0);
 	int count = f.readUint16LE();
 	_index.resize(count);
+	const bool checkOverrides = g_engine->getGameID() == GType_MightAndMagic1;
 
 	for (int i = 0; i < count; ++i) {
 		_index[i]._offset1 = f.readUint16LE();
 		_index[i]._offset2 = f.readUint16LE();
+		if (!checkOverrides)
+			continue;
 
 		// Check for any images overriding the default Xeen sprites for M&M1 Enhanced mode
 		const Common::String fnPNG = Common::String::format("gfx/%s/image%.2d.png", _filename.baseName().c_str(), i);

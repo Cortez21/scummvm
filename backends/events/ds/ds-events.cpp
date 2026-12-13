@@ -25,6 +25,23 @@
 #include "backends/events/ds/ds-events.h"
 #include "backends/platform/ds/osystem_ds.h"
 
+// XeenDS: buttons are sampled from the VBlank IRQ (60 Hz) and their edges are
+// latched until the next poll, so short presses are not lost while the engine
+// is busy and polls infrequently.
+static const u32 kLatchedKeys = KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R |
+	KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT | KEY_START | KEY_SELECT;
+static volatile u32 s_latchPressed = 0, s_latchReleased = 0, s_latchPrev = 0, s_latchHeld = 0;
+
+namespace DS {
+void sampleKeysFromVBlank() {
+	const u32 cur = keysCurrent() & kLatchedKeys;
+	s_latchPressed |= cur & ~s_latchPrev;
+	s_latchReleased |= ~cur & s_latchPrev;
+	s_latchPrev = cur;
+	s_latchHeld = cur;
+}
+} // End of namespace DS
+
 bool DSEventManager::pollEvent(Common::Event &event) {
 	// Power events
 	if (!pmMainLoop() && !_dsReset) {
@@ -106,17 +123,73 @@ void DSEventSource::addEventsToQueue() {
 		}
 	}
 
-	// Button events
-	addJoyButtonEvent(keysPressed, keysReleased, KEY_L,      Common::JOYSTICK_BUTTON_LEFT_SHOULDER);
-	addJoyButtonEvent(keysPressed, keysReleased, KEY_R,      Common::JOYSTICK_BUTTON_RIGHT_SHOULDER);
-	addJoyButtonEvent(keysPressed, keysReleased, KEY_A,      Common::JOYSTICK_BUTTON_A);
-	addJoyButtonEvent(keysPressed, keysReleased, KEY_B,      Common::JOYSTICK_BUTTON_B);
-	addJoyButtonEvent(keysPressed, keysReleased, KEY_X,      Common::JOYSTICK_BUTTON_X);
-	addJoyButtonEvent(keysPressed, keysReleased, KEY_Y,      Common::JOYSTICK_BUTTON_Y);
-	addJoyButtonEvent(keysPressed, keysReleased, KEY_UP,     Common::JOYSTICK_BUTTON_DPAD_UP);
-	addJoyButtonEvent(keysPressed, keysReleased, KEY_DOWN,   Common::JOYSTICK_BUTTON_DPAD_DOWN);
-	addJoyButtonEvent(keysPressed, keysReleased, KEY_LEFT,   Common::JOYSTICK_BUTTON_DPAD_LEFT);
-	addJoyButtonEvent(keysPressed, keysReleased, KEY_RIGHT,  Common::JOYSTICK_BUTTON_DPAD_RIGHT);
-	addJoyButtonEvent(keysPressed, keysReleased, KEY_START,  Common::JOYSTICK_BUTTON_START);
-	addJoyButtonEvent(keysPressed, keysReleased, KEY_SELECT, Common::JOYSTICK_BUTTON_BACK);
+	// Button events (latched in the VBlank IRQ, see sampleKeysFromVBlank)
+	ArmIrqState irqState = armIrqLockByPsr();
+	const u32 pressed = s_latchPressed, released = s_latchReleased, heldNow = s_latchHeld;
+	s_latchPressed = s_latchReleased = 0;
+	armIrqUnlockByPsr(irqState);
+
+	// XeenDS: L+R together toggles the debug console over an engine top screen
+	if ((pressed & (KEY_L | KEY_R)) && (heldNow & KEY_L) && (heldNow & KEY_R))
+		OSystem_DS::instance()->toggleTopConsole();
+
+	// XeenDS: L+SELECT sends F12 (the engine's top screen scale toggle) instead
+	// of SELECT, which would open the virtual keyboard
+	static bool selectCombo = false;
+	u32 buttonsHeld = heldNow, buttonsPressed = pressed;
+	if ((pressed & KEY_SELECT) && (heldNow & KEY_L) && !(_buttonsDown & KEY_SELECT)) {
+		selectCombo = true;
+		Common::Event keyEvent;
+		keyEvent.type = Common::EVENT_KEYDOWN;
+		keyEvent.kbd = Common::KeyState(Common::KEYCODE_F12);
+		_eventQueue.push(keyEvent);
+		keyEvent.type = Common::EVENT_KEYUP;
+		_eventQueue.push(keyEvent);
+	}
+	if (selectCombo) {
+		if (heldNow & KEY_SELECT) {
+			buttonsHeld &= ~KEY_SELECT;
+			buttonsPressed &= ~KEY_SELECT;
+		} else {
+			selectCombo = false;
+			buttonsPressed &= ~KEY_SELECT;
+		}
+	}
+
+	static const struct { u32 ndsKey; uint8 button; } kButtons[] = {
+		{ KEY_L,      Common::JOYSTICK_BUTTON_LEFT_SHOULDER },
+		{ KEY_R,      Common::JOYSTICK_BUTTON_RIGHT_SHOULDER },
+		{ KEY_A,      Common::JOYSTICK_BUTTON_A },
+		{ KEY_B,      Common::JOYSTICK_BUTTON_B },
+		{ KEY_X,      Common::JOYSTICK_BUTTON_X },
+		{ KEY_Y,      Common::JOYSTICK_BUTTON_Y },
+		{ KEY_UP,     Common::JOYSTICK_BUTTON_DPAD_UP },
+		{ KEY_DOWN,   Common::JOYSTICK_BUTTON_DPAD_DOWN },
+		{ KEY_LEFT,   Common::JOYSTICK_BUTTON_DPAD_LEFT },
+		{ KEY_RIGHT,  Common::JOYSTICK_BUTTON_DPAD_RIGHT },
+		{ KEY_START,  Common::JOYSTICK_BUTTON_START },
+		{ KEY_SELECT, Common::JOYSTICK_BUTTON_BACK },
+	};
+
+	for (const auto &b : kButtons) {
+		const u32 k = b.ndsKey;
+		const bool wasDown = (_buttonsDown & k) != 0;
+
+		if (buttonsHeld & k) {
+			// Released and pressed again between polls: emit the missed release first.
+			if (wasDown && (released & k))
+				addJoyButtonEvent(0, k, k, b.button);
+			if (!wasDown || (released & k)) {
+				addJoyButtonEvent(k, 0, k, b.button);
+				_buttonsDown |= k;
+			}
+		} else {
+			// Pressed and released between polls: still deliver the press.
+			if (!wasDown && (buttonsPressed & k))
+				addJoyButtonEvent(k, 0, k, b.button);
+			if (wasDown || (buttonsPressed & k))
+				addJoyButtonEvent(0, k, k, b.button);
+			_buttonsDown &= ~k;
+		}
+	}
 }

@@ -89,6 +89,8 @@ protected:
 	Graphics::Surface _cursor;
 	bool _hiresHack;
 	bool _paletteDirty, _cursorDirty;
+	volatile bool _presentDirty; // XeenDS: something visible changed since the last present
+	uint32 _lastPresentMs;        // XeenDS
 
 	static OSystem_DS *_instance;
 
@@ -114,7 +116,22 @@ protected:
 
 	bool _engineRunning;
 
+	// XeenDS: engine-provided top screen image (see dual-top.h)
+	u8 *_topImage;
+	bool _topImageActive, _topImageDirty, _topPaletteDirty, _topConsoleVisible;
+	u16 _consolePalette[256];
+	int _topBg;
+	u32 _savedDispcntSub;
+	int32 _mainScreenState[4], _subScreenState[4];
+	void activateTopImage();
+	void uploadTopImage(bool paletteChanged);
+	void applyTopDisplay();
+
 public:
+	void setTopScreenImage(const byte *pixels, int pitch);
+	void releaseTopScreen();
+	void toggleTopConsole();
+
 	OSystem_DS();
 	virtual ~OSystem_DS();
 

@@ -29,6 +29,8 @@ namespace Xeen {
 
 class WhoWill : public ButtonContainer {
 private:
+	static uint _lastChosen;	// XeenDS: party index of the last character chosen
+
 	WhoWill(XeenEngine *vm) : ButtonContainer(vm) {}
 
 	int execute(int message, int action, bool type);

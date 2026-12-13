@@ -26,6 +26,10 @@
 #include "gui/ThemeEval.h"
 #include "gui/widget.h"
 
+#ifdef __DS__
+#include "backends/platform/ds/gui-stack.h"
+#endif
+
 namespace GUI {
 
 Dialog::Dialog(int x, int y, int w, int h, bool scale)
@@ -60,14 +64,25 @@ Dialog::Dialog(const Common::String &name)
 }
 
 int Dialog::runModal() {
-	// Open up
-	open();
+	int (*run)(void *) = [](void *self) -> int {
+		Dialog *dialog = static_cast<Dialog *>(self);
 
-	// Start processing events
-	g_gui.runLoop();
+		// Open up
+		dialog->open();
 
-	// Return the result code
-	return _result;
+		// Start processing events
+		g_gui.runLoop();
+
+		// Return the result code
+		return dialog->_result;
+	};
+
+#ifdef __DS__
+	// XeenDS: GUI dialogs need more stack than the DTCM main stack offers.
+	return DS::runOnGuiStack(run, this);
+#else
+	return run(this);
+#endif
 }
 
 void Dialog::open() {

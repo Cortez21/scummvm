@@ -43,7 +43,8 @@ public:
  */
 class DSEventSource : public Common::EventSource {
 public:
-	DSEventSource() : _firstPoll(true), _handleTouch(true) {}
+	DSEventSource() : _firstPoll(true), _handleTouch(true), _buttonsDown(0) {
+	}
 
 	/**
 	 * Gets and processes events.
@@ -57,9 +58,15 @@ protected:
 	Common::Point _lastTouch;
 	bool _firstPoll;
 	bool _handleTouch;
+	uint32 _buttonsDown;          // XeenDS: buttons reported as pressed
 
 	void addEventsToQueue();
 	void addJoyButtonEvent(u32 keysPressed, u32 keysReleased, u32 ndsKey, uint8 svmButton);
 };
+
+namespace DS {
+// XeenDS: called from the VBlank IRQ to latch button edges.
+void sampleKeysFromVBlank();
+}
 
 #endif

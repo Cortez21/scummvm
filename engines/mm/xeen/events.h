@@ -34,6 +34,8 @@ namespace Xeen {
 #define GAME_FRAME_TIME 50
 #define SCREEN_UPDATE_TIME 10
 #define MAX_PENDING_EVENTS 5
+#define HELD_MOVE_DELAY 250
+#define HELD_MOVE_INTERVAL 100
 
 class XeenEngine;
 
@@ -69,11 +71,22 @@ private:
 	Common::Queue<PendingEvent> _pendingEvents;
 	SpriteResource _sprites;
 	bool _mousePressed;
+	Common::KeyState _heldMoveKey;	// movement key currently held down, if any
+	uint32 _heldMoveRepeatTime;		// when the held key may repeat next
+	bool _cursorWanted;				// XeenDS: cursor requested by the game (dual-screen mode)
 
 	/**
 	 * Handles moving to the next game frame
 	 */
 	void nextFrame();
+
+	static bool isMoveKey(Common::KeyCode keycode);
+
+	/**
+	 * Updates the mouse position from a system position.
+	 * @returns false if the position is outside the game (dual-screen mode)
+	 */
+	bool mapMouse(const Common::Point &pt);
 
 	/**
 	 * Returns whether the keypress is a modifier key like Ctrl or Alt
@@ -144,6 +157,12 @@ public:
 	 * Returns true if a key or mouse event is pending
 	 */
 	bool isEventPending() const { return !_pendingEvents.empty(); }
+
+	/**
+	 * Re-issues a held movement key when no other input is pending. Called
+	 * only from the exploration loop, so dialogs never see repeats.
+	 */
+	void repeatHeldMoveKey();
 
 	/**
 	 * Returns true if a key or mouse press is pending

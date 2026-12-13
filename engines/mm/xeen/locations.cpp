@@ -25,6 +25,7 @@
 #include "mm/xeen/dialogs/dialogs_party.h"
 #include "mm/xeen/dialogs/dialogs_query.h"
 #include "mm/xeen/dialogs/dialogs_spells.h"
+#include "mm/xeen/dual_screen.h"
 #include "mm/xeen/resources.h"
 #include "mm/xeen/xeen.h"
 
@@ -350,6 +351,15 @@ void BaseLocation::drawAnim(bool flag) {
 		_animFrame = 2;
 }
 
+int BaseLocation::waitForKey() {
+	// XeenDS: "Hit a key!" - the menu buttons still polled meanwhile are
+	// not choices, so the dual screen offers none of them
+	DualScreen::setWaitingForKey(true);
+	const int result = wait();
+	DualScreen::setWaitingForKey(false);
+	return result;
+}
+
 int BaseLocation::wait() {
 	EventsManager &events = *g_vm->_events;
 	Windows &windows = *g_vm->_windows;
@@ -577,6 +587,7 @@ void BankLocation::speakDepositWithdrawalText(const Common::String &text, Common
 /*------------------------------------------------------------------------*/
 
 BlacksmithLocation::BlacksmithLocation() : BaseLocation(BLACKSMITH) {
+	_selectsParty = true;
 	_icons1.load("esc.icn");
 	addButton(Common::Rect(261, 108, 285, 128), Common::KEYCODE_ESCAPE, &_icons1, kBlacksmithExit);
 	addButton(Common::Rect(234, 54, 308, 62), 0);
@@ -649,6 +660,7 @@ void BlacksmithLocation::speakTextAndButtons(const Common::String &text) {
 /*------------------------------------------------------------------------*/
 
 GuildLocation::GuildLocation() : BaseLocation(GUILD) {
+	_selectsParty = true;
 	loadStrings("spldesc.bin");
 	_icons1.load("esc.icn");
 	addButton(Common::Rect(261, 108, 285, 128), Common::KEYCODE_ESCAPE, &_icons1, kGuildExit);
@@ -741,6 +753,7 @@ void GuildLocation::speakTextAndButtons(const Common::String &text) {
 /*------------------------------------------------------------------------*/
 
 TavernLocation::TavernLocation() : BaseLocation(TAVERN) {
+	_selectsParty = true;
 	_v21 = 0;
 	_v22 = 0;
 	_v23 = 0;
@@ -820,7 +833,7 @@ Character *TavernLocation::doOptions(Character *c) {
 					sound.playFX(28);
 				}
 
-				wait();
+				waitForKey();
 #ifdef USE_TTS
 				_vm->stopTextToSpeech();
 				enableButtonVoicing(2, _buttons.size());
@@ -903,7 +916,7 @@ Character *TavernLocation::doOptions(Character *c) {
 		w.writeString(msg);
 		w.update();
 
-		wait();
+		waitForKey();
 #ifdef USE_TTS
 		enableButtonVoicing(0, _buttons.size());
 		_vm->stopTextToSpeech();
@@ -990,7 +1003,7 @@ Character *TavernLocation::doOptions(Character *c) {
 				speakNotificationText(ttsMessage);
 #endif
 
-				wait();
+				waitForKey();
 #ifdef USE_TTS
 				enableButtonVoicing(0, _buttons.size());
 #endif
@@ -1011,7 +1024,7 @@ Character *TavernLocation::doOptions(Character *c) {
 					speakNotificationText(ttsMessage);
 #endif
 
-					wait();
+					waitForKey();
 #ifdef USE_TTS
 					_vm->stopTextToSpeech();
 					enableButtonVoicing(2, _buttons.size());
@@ -1043,7 +1056,7 @@ Character *TavernLocation::doOptions(Character *c) {
 					w.open();
 					w.writeString(Common::String::format("\x03""c\x0B""012%s", msg.c_str()));
 					w.update();
-					wait();
+					waitForKey();
 #ifdef USE_TTS
 					enableButtonVoicing(0, _buttons.size());
 					_vm->stopTextToSpeech();
@@ -1100,6 +1113,7 @@ void TavernLocation::speakNotificationText(const Common::String &text) const {
 /*------------------------------------------------------------------------*/
 
 TempleLocation::TempleLocation() : BaseLocation(TEMPLE) {
+	_selectsParty = true;
 	_currentCharLevel = 0;
 	_donation = 0;
 	_healCost = 0;
@@ -1295,6 +1309,7 @@ void TempleLocation::speakTextAndButtons(const Common::String &text) {
 /*------------------------------------------------------------------------*/
 
 TrainingLocation::TrainingLocation() : BaseLocation(TRAINING) {
+	_selectsParty = true;
 	Common::fill(&_charsTrained[0], &_charsTrained[6], 0);
 	_experienceToNextLevel = 0;
 	_charIndex = 0;
@@ -1579,6 +1594,13 @@ CutsceneLocation::CutsceneLocation(LocationAction action) : BaseLocation(action)
 	_mazeId = party._mazeId;
 	_mazePos = party._mazePosition;
 	_mazeDir = party._mazeDirection;
+
+	// XeenDS: the cutscene covers the whole screen
+	DualScreen::setCutscene(true);
+}
+
+CutsceneLocation::~CutsceneLocation() {
+	DualScreen::setCutscene(false);
 }
 
 void CutsceneLocation::setNewLocation() {
@@ -2677,7 +2699,7 @@ void LocationManager::drawAnim(bool flag) {
 }
 
 int LocationManager::wait() {
-	return _location ? _location->wait() : 0;
+	return _location ? _location->waitForKey() : 0;
 }
 
 /*------------------------------------------------------------------------*/

@@ -32,8 +32,10 @@ class Quests : public ButtonContainer {
 private:
 	SpriteResource _iconSprites;
 	Common::StringArray _questNotes;
+	bool _compact;		// XeenDS: narrowed to one 256-pixel screen
+	int _compactLeft;
 
-	Quests(XeenEngine *vm) : ButtonContainer(vm) {}
+	Quests(XeenEngine *vm) : ButtonContainer(vm), _compact(false), _compactLeft(0) {}
 
 	void execute();
 

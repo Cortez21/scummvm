@@ -77,6 +77,9 @@ public:
 	XeenItem *_categories[4];
 	bool _hasItems;
 	int _gems, _gold;
+	// XeenDS: experience each party member got from the monsters killed since
+	// the last treasure message, shown with it (display only, not saved)
+	uint _experience[MAX_ACTIVE_PARTY];
 public:
 	Treasure();
 
@@ -295,6 +298,11 @@ public:
 	 * Give treasure to the party
 	 */
 	void giveTreasure();
+
+	/**
+	 * XeenDS: text of the treasure message, with the experience of the fight
+	 */
+	Common::String getTreasureText() const;
 
 	/**
 	 * Returns true if all the packs for all the characters are full

@@ -28,7 +28,7 @@ dsdist: scummvm.nds $(DIST_FILES_DOCS)
 .PHONY: dsclean dsdist
 
 %.nds: %.elf romfs
-	$(NDSTOOL) -c $@ -9 $< -7 $(DEVKITPRO)/calico/bin/ds7_maine.elf -b $(srcdir)/backends/platform/ds/logo.bmp "$(@F);ScummVM calico $(VERSION);$(DESCRIPTION)" -d romfs
+	$(NDSTOOL) -c $@ -9 $< -7 $(DEVKITPRO)/calico/bin/ds7_maine.elf -b $(srcdir)/backends/platform/ds/logo.bmp "$(XEENDS_BANNER)" -d romfs
 
 romfs: $(DIST_FILES_THEMES) $(DIST_FILES_ENGINEDATA) $(DIST_FILES_NETWORKING) $(DIST_FILES_VKEYBD) $(PLUGINS)
 	@rm -rf romfs
@@ -59,6 +59,38 @@ vpath %.png $(srcdir)
 	$(QUIET_GRIT)$(GRIT) $< -fts -o$*
 
 backends/platform/ds/ds-graphics.o: backends/platform/ds/gfx/banner.o
+
+# XeenDS: the project defaults (-Os -mthumb) favour code size. Compile the hot
+# paths (game engine, 2D graphics, audio mixing and OPL emulation) as ARM code
+# optimised for speed; everything else stays compact Thumb code.
+# XeenDS: banner text shown by TWiLight Menu++ (three lines separated by ';').
+# The first line names the build so variants are distinguishable on the console.
+XEENDS_VARIANT ?= $(if $(findstring -DRELEASE_BUILD,$(DEFINES)),release,debug)
+XEENDS_BUILD_TIME := $(shell date -u '+%Y-%m-%d %H:%M UTC')
+XEENDS_BANNER ?= XeenDS $(XEENDS_VARIANT);ScummVM $(VERSION);$(XEENDS_BUILD_TIME)
+
+# XeenDS: optional main thread stack size in bytes (default: calico's DTCM stack).
+ifdef XEENDS_MAIN_STACK_SIZE
+backends/platform/ds/dsmain.o: CXXFLAGS += -DXEENDS_MAIN_STACK_SIZE=$(XEENDS_MAIN_STACK_SIZE)
+endif
+
+DS_FAST_CXXFLAGS ?= -O2 -marm
+# Keep this list short: ARM code is ~1.5x larger and the ARM9 binary must fit
+# the main RAM load region (lma9).
+DS_FAST_OBJS ?= \
+	engines/mm/shared/xeen/sprites.o \
+	engines/mm/shared/xeen/xsurface.o \
+	engines/mm/xeen/interface_scene.o \
+	engines/mm/xeen/interface_minimap.o \
+	engines/mm/xeen/dual_screen.o \
+	backends/platform/ds/ds-graphics.o \
+	graphics/surface.o \
+	graphics/screen.o \
+	graphics/managed_surface.o \
+	audio/mixer.o \
+	audio/rate.o \
+	audio/softsynth/opl/mame.o
+$(DS_FAST_OBJS): CXXFLAGS += $(DS_FAST_CXXFLAGS)
 
 # When building with plugins, the main binary is too big for a DS ROM size
 # We need to move some parts of it to the secondary ROM only available on DSi.

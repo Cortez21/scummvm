@@ -33,6 +33,7 @@
 #include "mm/xeen/dialogs/dialogs_quick_ref.h"
 #include "mm/xeen/dialogs/dialogs_spells.h"
 #include "mm/xeen/resources.h"
+#include "mm/xeen/xeends_profile.h"
 #include "mm/xeen/xeen.h"
 
 #include "mm/xeen/dialogs/dialogs_party.h"
@@ -117,7 +118,13 @@ void PartyDrawer::drawHitPoints(int charIndex) {
 		hpColor = YELLOW;
 		gemFrame = 1;
 	}
-	if (!g_vm->_extOptions._showHpSpBars) {
+	if (g_vm->_extOptions._numericHp) {
+		if (hp < 1)
+			hpColor = RED;
+		else if (hp > maxHp)
+			hpColor = BRIGHT_GREEN;
+		drawNumericHitPoints(charIndex, hp, maxHp, hpColor);
+	} else if (!g_vm->_extOptions._showHpSpBars) {
 		_hpSprites.draw(0, gemFrame, Common::Point(Res.HP_BARS_X[charIndex], 182));
 	} else {
 		const int faceWidth = 32;
@@ -174,6 +181,59 @@ void PartyDrawer::drawHitPoints(int charIndex) {
 	}
 }
 
+/** XeenDS: 3x5 pixel glyphs for numeric hit points ('0'-'9', '/', '-'), one row per byte */
+static const byte HP_GLYPHS[12][5] = {
+	{ 7, 5, 5, 5, 7 }, { 2, 6, 2, 2, 7 }, { 7, 1, 7, 4, 7 }, { 7, 1, 3, 1, 7 },
+	{ 5, 5, 7, 1, 1 }, { 7, 4, 7, 1, 7 }, { 7, 4, 7, 5, 7 }, { 7, 1, 2, 2, 2 },
+	{ 7, 5, 7, 5, 7 }, { 7, 5, 7, 1, 7 }, { 1, 1, 2, 4, 4 }, { 0, 0, 7, 0, 0 }
+};
+
+void PartyDrawer::drawNumericHitPoints(int charIndex, int hp, int maxHp, int color) {
+	Window &win = (*_vm->_windows)[0];
+	const int kGlyphStep = 4;
+	const int left = Res.CHAR_FACES_X[charIndex] - 1;
+	const int width = 34;	// the portrait and a pixel each side, short of the next one
+
+	// "current/max" when it fits, otherwise just the current hit points
+	Common::String text = Common::String::format("%d/%d", hp, maxHp);
+	if ((int)text.size() * kGlyphStep - 1 > width)
+		text = Common::String::format("%d", hp);
+
+	win.fillRect(Common::Rect(left, 183, left + width, 190), 0);
+	int x = left + (width - ((int)text.size() * kGlyphStep - 1) + 1) / 2;
+	for (uint idx = 0; idx < text.size(); ++idx, x += kGlyphStep) {
+		const char c = text[idx];
+		const int glyph = c == '/' ? 10 : c == '-' ? 11 : c - '0';
+		if (glyph < 0 || glyph > 11)
+			continue;
+		for (int row = 0; row < 5; ++row) {
+			for (int col = 0; col < 3; ++col) {
+				if (HP_GLYPHS[glyph][row] & (4 >> col))
+					win.fillRect(Common::Rect(x + col, 184 + row, x + col + 1, 185 + row), color);
+			}
+		}
+	}
+}
+
+// XeenDS: an up arrow, 5x6 (bit 4 is the left column)
+static const byte LEVEL_UP_GLYPH[6] = { 0x04, 0x0e, 0x1f, 0x0e, 0x0e, 0x0e };
+
+void PartyDrawer::drawLevelUpIndicator(int charIndex) {
+	Window &win = (*_vm->_windows)[0];
+	const int kYellow = 230;
+
+	// A black plate in the portrait's bottom right corner, above the HP gem
+	// or numbers (y 182 on) and inside the highlight frame
+	const int left = Res.CHAR_FACES_X[charIndex] + 24, top = 174;
+	win.fillRect(Common::Rect(left, top, left + 7, top + 8), 0);
+	for (int row = 0; row < 6; ++row) {
+		for (int col = 0; col < 5; ++col) {
+			if (LEVEL_UP_GLYPH[row] & (0x10 >> col))
+				win.fillRect(Common::Rect(left + 1 + col, top + 1 + row, left + 2 + col, top + 2 + row), kYellow);
+		}
+	}
+}
+
 void PartyDrawer::drawParty(bool updateFlag) {
 	Combat &combat = *_vm->_combat;
 	Party &party = *_vm->_party;
@@ -196,6 +256,11 @@ void PartyDrawer::drawParty(bool updateFlag) {
 			charFrame -= 5;
 
 		sprites->draw(0, charFrame, Common::Point(Res.CHAR_FACES_X[idx], 150));
+
+		// XeenDS: enough experience for the next level (as the trainers
+		// reckon it), for anyone not dead, stoned or eradicated
+		if (g_vm->_extOptions._levelUpIndicator && sprites != &_dseFace && c.experienceToNextLevel() == 0)
+			drawLevelUpIndicator(idx);
 	}
 
 	for (uint idx = 0; idx < partyCount; ++idx) {
@@ -354,6 +419,12 @@ void Interface::setMainButtons(IconsMode mode) {
 	addButton(Common::Rect(239, 47, 312, 57), Common::KEYCODE_3, nullptr, kCombatMonster3);
 	addPartyButtons(_vm);
 
+	// XeenDS: quick save/load buttons on the touch panel (off the game screen)
+	if (mode != ICONS_COMBAT && _vm->_dualScreen && _vm->_dualScreen->isEnabled()) {
+		addButton(DualScreen::kQuickSaveSrc, DualScreen::kQuickSaveKey);
+		addButton(DualScreen::kQuickLoadSrc, DualScreen::kQuickLoadKey);
+	}
+
 	if (mode == ICONS_COMBAT) {
 		_buttons[0]._value = Common::KEYCODE_f;
 		_buttons[1]._value = Common::KEYCODE_c;
@@ -387,6 +458,7 @@ void Interface::perform() {
 			if (g_vm->shouldExit() || g_vm->isLoadPending() || party._dead)
 				return;
 
+			events.repeatHeldMoveKey();
 			checkEvents(g_vm);
 		} while (!_buttonValue && events.timeElapsed() < 1);
 	} while (!_buttonValue);
@@ -438,6 +510,31 @@ void Interface::perform() {
 		ControlPanel::show(_vm);
 		if (!g_vm->shouldExit() && !g_vm->_gameMode)
 			combat._moveMonsters = true;
+		break;
+
+	case DualScreen::kQuickSaveKey:
+		// XeenDS: quick save to the autosave slot, after confirmation
+		if (!_vm->_dualScreen || !_vm->_dualScreen->isEnabled())
+			break;
+		if (map.mazeData()._mazeFlags & RESTRICTION_SAVE) {
+			ErrorScroll::show(_vm, Res.SAVE_OFF_LIMITS, WT_NONFREEZED_WAIT);
+		} else if (_vm->canSaveGameStateCurrently() &&
+				Confirm::show(_vm, "\x03""c\v010Overwrite\nthe autosave?")) {
+			if (_vm->saveGameState(kAutoSaveSlot, "Autosave").getCode() == Common::kNoError)
+				ErrorScroll::show(_vm, "\x03""cGame saved to the autosave.", WT_NONFREEZED_WAIT);
+			else
+				ErrorScroll::show(_vm, "\x03""cSaving failed!", WT_NONFREEZED_WAIT);
+		}
+		break;
+
+	case DualScreen::kQuickLoadKey:
+		// XeenDS: quick load of the autosave slot
+		if (!_vm->_dualScreen || !_vm->_dualScreen->isEnabled())
+			break;
+		if (!g_system->getSavefileManager()->exists(_vm->getSaveStateName(kAutoSaveSlot)))
+			ErrorScroll::show(_vm, "\x03""cThere is no autosave yet.", WT_NONFREEZED_WAIT);
+		else
+			_vm->loadGameState(kAutoSaveSlot);
 		break;
 
 	case Common::KEYCODE_SPACE:
@@ -1330,6 +1427,7 @@ void Interface::bash(const Common::Point &pt, Direction direction) {
 }
 
 void Interface::draw3d(bool updateFlag, bool pauseFlag) {
+	XEENDS_PROF_SCOPE(kDraw3d);
 	Combat &combat = *_vm->_combat;
 	EventsManager &events = *_vm->_events;
 	Party &party = *_vm->_party;
@@ -1652,7 +1750,11 @@ void Interface::doCombat() {
 			// FIXME: I've had a rare issue where the loop starts with a non-party _whosTurn. Unfortunately,
 			// I haven't been able to consistently replicate and diagnose the problem, so for now,
 			// I'm simply detecting if it happens and resetting the combat round
-			if (combat._whosTurn >= (int)party._activeParty.size())
+			// XeenDS: _whosTurn can also be -1 here, which crashed on Attack
+			// (combatParty[-1]). Treat it the same way.
+			combat.validateCombatParty();
+			if (combat._whosTurn < 0 || combat._whosTurn >= (int)party._activeParty.size()
+					|| combat._whosTurn >= (int)combat._combatParty.size())
 				goto new_round;
 
 			highlightChar(combat._whosTurn);

@@ -44,7 +44,15 @@ private:
 	Character *_oldCharacter;
 	DrawStruct _itemsDrawList[INV_ITEMS_TOTAL];
 
-	ItemsDialog(XeenEngine *vm) : ButtonContainer(vm), _oldCharacter(nullptr) {}
+	bool _compact;		// XeenDS: laid out for one 256-pixel screen
+
+	ItemsDialog(XeenEngine *vm) : ButtonContainer(vm), _oldCharacter(nullptr), _compact(false) {}
+
+	/**
+	 * XeenDS: the list heading in the compact layout: the categories as tabs,
+	 * the current one highlighted, and a note at the right (gold, cost...)
+	 */
+	Common::String compactHeading(ItemCategory category, const Common::String &right) const;
 
 	Character *execute(Character *c, ItemsMode mode);
 
@@ -73,6 +81,29 @@ private:
 		ItemCategory category, ItemsMode mode);
 
 	void itemToGold(Character &c, int itemIndex, ItemCategory category, ItemsMode mode);
+
+	/**
+	 * XeenDS: shows the details of an item identified earlier, then compares
+	 * it with each equipped item that equipping it would replace
+	 */
+	void showItemInfo(Character &c, ItemCategory category, int itemIndex);
+
+	/**
+	 * XeenDS: shows one page of text in the identify window and waits for a key
+	 */
+	void showInfoPage(const Common::String &text);
+
+	/**
+	 * Equips an item. XeenDS: when other equipped items are in the way, shows
+	 * both and offers to swap them instead of only refusing.
+	 */
+	void equipItem(Character &c, ItemCategory category, int itemIndex);
+
+	/**
+	 * XeenDS: shows a page of text with Yes/No buttons
+	 * @returns true for yes
+	 */
+	bool confirmPage(const Common::String &text);
 
 #ifdef USE_TTS
 	void speakText(const Common::String &text, uint8 headerCount, uint8 lineCount);

@@ -231,6 +231,11 @@ public:
 	void setupCombatParty();
 
 	/**
+	 * Rebuilds the combat party if it no longer points into the active party
+	 */
+	void validateCombatParty();
+
+	/**
 	 * Sets up a table of speeds to determine the order in which characters and monsters fight
 	 */
 	void setSpeedTable();

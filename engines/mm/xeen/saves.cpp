@@ -47,6 +47,77 @@ SavesManager::~SavesManager() {
 	delete files._darkSave;
 }
 
+/**
+ * XeenDS: which items were identified at a blacksmith. The original data has
+ * no room for this, so it is a block of its own after the game data:
+ *   "XDSI", version byte, uint16 count, then per item
+ *   roster index, category, slot, material, item id (one byte each).
+ * ScummVM stops reading before it, so saves stay loadable in either
+ * direction; a save without the block simply has no identified items.
+ */
+static const uint32 IDENTIFIED_BLOCK_ID = MKTAG('X', 'D', 'S', 'I');
+static const byte IDENTIFIED_BLOCK_VERSION = 1;
+
+static void saveIdentifiedItems(Common::WriteStream &out) {
+	Roster &roster = g_vm->_party->_roster;	// includes the active party when saving
+	Common::Array<byte> records;
+	for (uint charIdx = 0; charIdx < roster.size(); ++charIdx) {
+		for (int cat = 0; cat < NUM_ITEM_CATEGORIES; ++cat) {
+			InventoryItems &items = roster[charIdx]._items[(ItemCategory)cat];
+			for (uint slot = 0; slot < items.size(); ++slot) {
+				const XeenItem &item = items[slot];
+				if (item._identified && !item.empty()) {
+					records.push_back(charIdx);
+					records.push_back(cat);
+					records.push_back(slot);
+					records.push_back(item._material);
+					records.push_back(item._id);
+				}
+			}
+		}
+	}
+
+	out.writeUint32BE(IDENTIFIED_BLOCK_ID);
+	out.writeByte(IDENTIFIED_BLOCK_VERSION);
+	out.writeUint16LE(records.size() / 5);
+	if (!records.empty())
+		out.write(&records[0], records.size());
+}
+
+/** Marks the items listed in the block; returns the number of items marked */
+static uint loadIdentifiedItems(Common::SeekableReadStream &in) {
+	if (in.size() - in.pos() < 7 || in.readUint32BE() != IDENTIFIED_BLOCK_ID)
+		return 0;
+	if (in.readByte() != IDENTIFIED_BLOCK_VERSION)
+		return 0;
+
+	Party &party = *g_vm->_party;
+	uint count = in.readUint16LE(), marked = 0;
+	for (uint idx = 0; idx < count; ++idx) {
+		byte rec[5];
+		if (in.read(rec, 5) != 5)
+			break;
+		const uint charIdx = rec[0], slot = rec[2];
+		if (charIdx >= party._roster.size() || rec[1] >= NUM_ITEM_CATEGORIES || slot >= INV_ITEMS_TOTAL)
+			continue;
+		const ItemCategory cat = (ItemCategory)rec[1];
+
+		// The item must still be the one that was identified
+		XeenItem &item = party._roster[charIdx]._items[cat][slot];
+		if (item.empty() || item._material != rec[3] || item._id != rec[4])
+			continue;
+		item._identified = true;
+		++marked;
+
+		// Members of the active party are copies of their roster entries
+		for (uint p = 0; p < party._activeParty.size(); ++p) {
+			if (party._activeParty[p]._rosterId == (int)charIdx)
+				party._activeParty[p]._items[cat][slot]._identified = true;
+		}
+	}
+	return marked;
+}
+
 static const char *const SAVEGAME_STR = "XEEN";
 #define SAVEGAME_STR_SIZE 6
 
@@ -118,6 +189,7 @@ void SavesManager::writeSavegameHeader(Common::OutSaveFile *out, XeenSavegameHea
 }
 
 Common::Error SavesManager::saveGameState(int slot, const Common::String &desc, bool isAutosave) {
+	const uint32 startTime = g_system->getMillis();	// XeenDS: save timing
 	Common::OutSaveFile *out = g_system->getSavefileManager()->openForSaving(g_vm->getSaveStateName(slot));
 	if (!out)
 		return Common::kCreatingFileFailed;
@@ -146,9 +218,13 @@ Common::Error SavesManager::saveGameState(int slot, const Common::String &desc, 
 	// Write out miscellaneous
 	files.save(*out);
 
+	// XeenDS: identified items (the roster is up to date after the archives were saved)
+	saveIdentifiedItems(*out);
+
 	out->finalize();
 	delete out;
 
+	debug("XeenDS: game saved in %u ms", g_system->getMillis() - startTime);
 	return Common::kNoError;
 }
 
@@ -195,6 +271,9 @@ Common::Error SavesManager::loadGameState(int slot) {
 
 	// Load the character roster and party
 	files._currentSave->loadParty();
+
+	// XeenDS: identified items
+	debug("XeenDS: %u identified items restored", loadIdentifiedItems(*saveFile));
 
 	// Reset any combat information from the previous game
 	combat.reset();

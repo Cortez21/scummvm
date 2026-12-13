@@ -111,6 +111,9 @@ public:
 	 * Waits for a brief pause, checking for any key or mouse events
 	 */
 	int wait();
+
+	/** Waits for any key; the location's menu buttons are not choices meanwhile */
+	int waitForKey();
 };
 
 class BankLocation : public BaseLocation {
@@ -346,6 +349,7 @@ protected:
 	void setNewLocation();
 public:
 	CutsceneLocation(LocationAction action);
+	~CutsceneLocation() override;
 };
 
 class ReaperCutscene : public CutsceneLocation {

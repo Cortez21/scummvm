@@ -32,6 +32,7 @@
 #include "engines/engine.h"
 #include "mm/xeen/combat.h"
 #include "mm/xeen/debugger.h"
+#include "mm/xeen/dual_screen.h"
 #include "mm/xeen/dialogs/dialogs.h"
 #include "mm/xeen/events.h"
 #include "mm/xeen/files.h"
@@ -105,18 +106,28 @@ enum TTSLanguage {
 #define XEEN_SAVEGAME_VERSION 2
 
 class XeenEngine : public MMEngine {
+public:
 	/**
 	 * Container to a set of options newly introduced under ScummVM
+	 * (XeenDS: public, for the options dialog's table)
 	 */
 	struct ExtendedOptions {
 		bool _showItemCosts;
 		bool _durableArmor;
 		bool _showHpSpBars;
+		bool _numericHp;	// XeenDS: HP as numbers under the portraits
+		bool _advancedCityMap;	// XeenDS: scrollable town map with landmarks
+		bool _levelUpIndicator;	// XeenDS: mark characters ready to train
+		bool _battleXp;		// XeenDS: report the experience of fights without loot too
 
 		ExtendedOptions() :
 			_showItemCosts(false),
 			_durableArmor(false),
-			_showHpSpBars(false)
+			_showHpSpBars(false),
+			_numericHp(false),
+			_advancedCityMap(false),
+			_levelUpIndicator(false),
+			_battleXp(false)
 		{}
 	};
 private:
@@ -187,6 +198,7 @@ public:
 	Sound *_sound;
 	Spells *_spells;
 	Windows *_windows;
+	DualScreen *_dualScreen;
 	Mode _mode;
 	GameMode _gameMode;
 	bool _noDirectionSense;

@@ -93,6 +93,7 @@ protected:
 	Common::StringArray _textStrings;
 	Common::Rect _waitBounds;
 	int _buttonValue;
+	bool _selectsParty;	// XeenDS: takes F1-F6 from clicked portraits without party buttons
 #ifdef USE_TTS
 	Common::StringArray _buttonTexts;
 	int _previousButton;
@@ -193,11 +194,18 @@ protected:
 	void enableButtonVoicing(uint startIndex, uint endIndex);
 #endif
 public:
-	ButtonContainer(XeenEngine *vm) : Cutscenes(vm), _buttonValue(0) {
+	ButtonContainer(XeenEngine *vm) : Cutscenes(vm), _buttonValue(0), _selectsParty(false) {
 #ifdef USE_TTS
 		_previousButton = -1;
 #endif
 	}
+	~ButtonContainer() override;
+
+	/**
+	 * Returns the buttons currently accepting input
+	 */
+	const Common::Array<UIButton> &getButtons() const { return _buttons; }
+	bool selectsParty() const { return _selectsParty; }
 
 	/**
 	 * Saves the current list of buttons

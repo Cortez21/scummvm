@@ -23,6 +23,7 @@
 #include "mm/xeen/worldofxeen/darkside_cutscenes.h"
 #include "mm/xeen/worldofxeen/clouds_cutscenes.h"
 #include "mm/xeen/worldofxeen/worldofxeen_menu.h"
+#include "mm/xeen/dual_screen.h"
 #include "mm/xeen/sound.h"
 #include "common/config-manager.h"
 
@@ -130,6 +131,8 @@ void WorldOfXeenEngine::dream() {
 	_screen->fadeOut();
 	_events->hideCursor();
 
+	// XeenDS: the dream covers the whole screen
+	DualScreen::setCutscene(true);
 	_screen->loadBackground("scene1.raw");
 	windows[0].update();
 	_screen->fadeIn();
@@ -152,6 +155,7 @@ void WorldOfXeenEngine::dream() {
 
 	_screen->fadeOut();
 	_events->setCursor(0);
+	DualScreen::setCutscene(false);
 	_screen->blitFrom(savedBg);
 	windows[0].update();
 

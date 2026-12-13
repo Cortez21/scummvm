@@ -66,6 +66,16 @@ private:
 	SpriteResource _hpSprites;
 	SpriteResource _restoreSprites;
 	int _hiliteChar;
+
+	/**
+	 * XeenDS: draws a character's hit points as numbers under the portrait
+	 */
+	void drawNumericHitPoints(int charIndex, int hp, int maxHp, int color);
+
+	/**
+	 * XeenDS: marks a character with enough experience to train
+	 */
+	void drawLevelUpIndicator(int charIndex);
 public:
 	PartyDrawer(XeenEngine *vm);
 

@@ -22,6 +22,7 @@
 #include "mm/xeen/dialogs/dialogs_spells.h"
 #include "mm/xeen/dialogs/dialogs_input.h"
 #include "mm/xeen/dialogs/dialogs_query.h"
+#include "mm/xeen/dual_screen.h"
 #include "mm/xeen/resources.h"
 #include "mm/xeen/spells.h"
 #include "mm/xeen/sprites.h"
@@ -1155,6 +1156,40 @@ int TownPortal::execute() {
 	// Get the town number
 	int townNumber;
 	Common::String num;
+	const int numTowns = _vm->getGameID() == GType_Swords ? 3 : 5;
+	if (_vm->_dualScreen && _vm->_dualScreen->isEnabled()) {
+		// XeenDS: the towns are a list to pick with the D-pad or the stylus
+		// (lines 3 onwards of the window, from the town number at tab 010,
+		// which the list highlight leaves uncoloured)
+		EventsManager &events = *_vm->_events;
+		const Common::Rect &bounds = w.getBounds();
+		for (int idx = 0; idx < numTowns; ++idx) {
+			const int y = bounds.top + 7 + (idx + 2) * 10;	// text lines are 10 pixels apart
+			addButton(Common::Rect(bounds.left + 18, y, bounds.right - 8, y + 10), Common::KEYCODE_1 + idx);
+		}
+		addButton(Common::Rect(), Common::KEYCODE_ESCAPE);
+
+		events.clearEvents();
+		townNumber = 0;
+		while (!_vm->shouldExit()) {
+			_buttonValue = 0;
+			while (!_vm->shouldExit() && !_buttonValue) {
+				events.pollEventsAndWait();
+				checkEvents(_vm);
+			}
+			if (_buttonValue == Common::KEYCODE_ESCAPE)
+				break;
+			if (_buttonValue >= Common::KEYCODE_1 && _buttonValue < Common::KEYCODE_1 + numTowns) {
+				townNumber = _buttonValue - Common::KEYCODE_1 + 1;
+				break;
+			}
+		}
+
+		w.close();
+		_vm->_mode = oldMode;
+		return townNumber;
+	}
+
 	do {
 		int result = Input::show(_vm, &w, num, 1, 160, true);
 		townNumber = !result ? 0 : atoi(num.c_str());

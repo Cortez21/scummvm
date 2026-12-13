@@ -20,12 +20,18 @@
  */
 
 #include "mm/xeen/dialogs/dialogs_awards.h"
+#include "mm/xeen/dual_screen.h"
 #include "mm/xeen/party.h"
 #include "mm/xeen/resources.h"
 #include "mm/xeen/xeen.h"
 
 namespace MM {
 namespace Xeen {
+
+// XeenDS: the dialog narrowed to one DS screen, with its buttons at the right
+static const int kCompactLeft = 0;		// over the compact character sheet
+static const int kCompactWidth = 256;
+static const char *const COMPACT_AWARDS_TEXT = "\r\x2\x3""c\v021\t157\f37U\fdp\t191\f37D\fdown\t225Exit";
 
 enum AwardsButtonTTSTextIndex {
 	kAwardsUp = 0,
@@ -48,17 +54,31 @@ void Awards::execute(const Character *ch) {
 	int topIndex = 0;
 
 	loadStrings("award.bin", 1);
+
+	// Opened over a compact dialog, the windows are already open: keep their frame
+	bool win29Open = windows[29]._enabled;
+	const Common::Rect oldBounds29 = windows[29].getBounds();
+	const Common::Rect oldBounds30 = windows[30].getBounds();
+	_compact = _vm->_dualScreen && _vm->_dualScreen->isEnabled() &&
+		_vm->getLanguage() == Common::EN_ANY &&
+		(!win29Open || oldBounds29.width() == kCompactWidth);
+	_compactLeft = win29Open ? oldBounds29.left : kCompactLeft;
+	if (_compact) {
+		windows[29].setBounds(Common::Rect(_compactLeft, oldBounds29.top,
+			_compactLeft + kCompactWidth, oldBounds29.bottom));
+		windows[30].setBounds(Common::Rect(_compactLeft, oldBounds30.top,
+			_compactLeft + kCompactWidth, oldBounds30.bottom));
+	}
 	addButtons();
 
 	// Open the window and draw contents
-	bool win29Open = windows[29]._enabled;
 	if (!win29Open) {
 		windows[29].open();
 		windows[30].open();
 	}
 
 	Common::String buttonText;
-	windows[29].writeString(Res.AWARDS_TEXT, false, &buttonText);
+	windows[29].writeString(_compact ? COMPACT_AWARDS_TEXT : Res.AWARDS_TEXT, false, &buttonText);
 	drawButtons(&windows[0]);
 #ifdef USE_TTS
 	setButtonTexts(buttonText);
@@ -130,12 +150,23 @@ void Awards::execute(const Character *ch) {
 		windows[30].close();
 		windows[29].close();
 	}
+	if (_compact) {
+		windows[29].setBounds(oldBounds29);
+		windows[30].setBounds(oldBounds30);
+	}
 
 	g_vm->_mode = oldMode;
 }
 
 void Awards::addButtons() {
 	_iconSprites.load("award.icn");
+	if (_compact) {
+		const int x = _compactLeft;
+		addButton(Common::Rect(x + 152, 109, x + 176, 129), Common::KEYCODE_u, &_iconSprites, kAwardsUp);
+		addButton(Common::Rect(x + 186, 109, x + 210, 129), Common::KEYCODE_d, &_iconSprites, kAwardsDown);
+		addButton(Common::Rect(x + 220, 109, x + 244, 129), Common::KEYCODE_ESCAPE, &_iconSprites, kAwardsExit);
+		return;
+	}
 	addButton(Common::Rect(216, 109, 240, 129), Common::KEYCODE_u, &_iconSprites, kAwardsUp);
 	addButton(Common::Rect(250, 109, 274, 129), Common::KEYCODE_d, &_iconSprites, kAwardsDown);
 	addButton(Common::Rect(284, 109, 308, 129), Common::KEYCODE_ESCAPE, &_iconSprites, kAwardsExit);

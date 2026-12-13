@@ -64,10 +64,14 @@
 // - Memory size for ite
 // - Try discworld?
 
+// Allow use of printf for early startup diagnostics on the text console
+#define FORBIDDEN_SYMBOL_EXCEPTION_printf
+
 #include <portdefs.h> // Protect uintXX typedefs
 #include <nds.h>
 
 #include "backends/platform/ds/osystem_ds.h"
+#include "backends/platform/ds/xeends-profile.h"
 #include "backends/plugins/ds/ds-provider.h"
 #include "base/main.h"
 
@@ -103,12 +107,33 @@ void fastRamReset() {
 // Main
 /////////////////
 
+// XeenDS: calico keeps the main thread stack in DTCM (~15.8 KB) unless
+// __stacksize__ asks for more, in which case it is allocated in main RAM.
+#ifdef XEENDS_MAIN_STACK_SIZE
+extern "C" { u32 __stacksize__ = XEENDS_MAIN_STACK_SIZE; }
+#endif
+
 int main(int argc, char **argv) {
+#ifdef XEENDS_PROFILE
+	XeenDSProfile::initStackWatermark();
+#endif
 #ifndef DISABLE_TEXT_CONSOLE
 	videoSetModeSub(MODE_0_2D);
 	vramSetBankC(VRAM_C_SUB_BG_0x06200000);
-	consoleInit(NULL, 1, BgType_Text4bpp, BgSize_T_256x256, 30, 0, false, true);
+	// XeenDS: map at 30 KB (not 60 KB) so the top screen bitmap can use VRAM C from 32 KB
+	consoleInit(NULL, 1, BgType_Text4bpp, BgSize_T_256x256, 15, 0, false, true);
 #endif
+
+	// XeenDS: the ARM9 may start at the DS-compatible 67 MHz even in DSi mode.
+	// Request the DSi 134 MHz clock explicitly and report what we started with.
+	if (isDSiMode()) {
+		bool wasFast = setCpuClock(true);
+		(void)wasFast;
+#ifndef DISABLE_TEXT_CONSOLE
+		printf("XeenDS: DSi mode, ARM9 was %s MHz, now %s MHz\n",
+			wasFast ? "134" : "67", (REG_SCFG_CLK & SCFG_CLK_CPU_134MHz) ? "134" : "67");
+#endif
+	}
 
 	g_system = new OSystem_DS();
 	assert(g_system);

@@ -809,6 +809,7 @@ void Combat::doMonsterTurn(int monsterId) {
 	Map &map = *_vm->_map;
 	Party &party = *_vm->_party;
 	Sound &sound = *_vm->_sound;
+	validateCombatParty();
 
 	if (!_monstersAttacking) {
 		int monsterIndex;
@@ -1081,8 +1082,25 @@ void Combat::setupCombatParty() {
 		_combatParty.push_back(&party._activeParty[idx]);
 }
 
+void Combat::validateCombatParty() {
+	// XeenDS: _combatParty points into party._activeParty, which is rebuilt
+	// by a new game and by party changes. Shooting or attacking outside of
+	// combat then read freed memory here (crash in getStat). Refresh it.
+	Party &party = *_vm->_party;
+	const Character *first = party._activeParty.empty() ? nullptr : &party._activeParty[0];
+	const Character *last = first ? first + party._activeParty.size() : nullptr;
+	bool valid = _combatParty.size() <= party._activeParty.size();
+	for (uint idx = 0; valid && idx < _combatParty.size(); ++idx)
+		valid = _combatParty[idx] >= first && _combatParty[idx] < last;
+	if (!valid) {
+		warning("XeenDS: stale combat party rebuilt");
+		setupCombatParty();
+	}
+}
+
 void Combat::setSpeedTable() {
 	Map &map = *_vm->_map;
+	validateCombatParty();
 	Common::Array<int> charSpeeds;
 	bool hasSpeed = _whosSpeed != -1;
 	int oldSpeed = hasSpeed && _whosSpeed < (int)_speedTable.size() ? _speedTable[_whosSpeed] : 0;
@@ -1825,6 +1843,11 @@ void Combat::giveExperience(int experience) {
 					if (c._level._permanent < 15 && _vm->getGameID() != GType_Clouds)
 						exp *= 2;
 					c._experience += exp;
+
+					// XeenDS: remembered for the treasure message
+					const int partyIndex = &c - &party._activeParty[0];
+					if (partyIndex >= 0 && partyIndex < MAX_ACTIVE_PARTY)
+						party._treasure._experience[partyIndex] += exp;
 				}
 			}
 		}

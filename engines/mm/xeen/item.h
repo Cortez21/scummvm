@@ -114,6 +114,15 @@ public:
 	uint _id;
 	ItemState _state;
 	int _frame;
+
+	/**
+	 * XeenDS: set once the item was identified at a blacksmith, so its details
+	 * can be viewed again. It belongs to this one item: it moves with it when
+	 * items are sorted, traded or exchanged and is reset when the slot is
+	 * cleared. It is not part of the original item data: saves store it in a
+	 * separate block (see SavesManager).
+	 */
+	bool _identified;
 public:
 	/**
 	 * Return the name of the item
@@ -172,6 +181,32 @@ public:
 	AttributeCategory getAttributeCategory() const;
 };
 
+/**
+ * The details shown when an item is identified, as numbers. A field is
+ * negative (or false) if the item does not have that property.
+ */
+struct ItemDetails {
+	bool _hasToHit;
+	int _toHit;
+	bool _hasDamage;
+	int _damageMin, _damageMax;
+	int _elementalDamage;		// 0 = none
+	int _damageElement;			// ElementalCategory, or -1
+	int _resistance;			// 0 = none
+	int _resistElement;			// ElementalCategory, or -1
+	bool _hasArmorClass;
+	int _armorClass;
+	int _attrBonus;				// 0 = none
+	int _attribute;				// AttributeCategory, or -1
+	int _effectiveAgainst;		// Effectiveness, 0 = none
+	int _spell;					// misc items: spell index, or -1
+
+	ItemDetails() : _hasToHit(false), _toHit(0), _hasDamage(false), _damageMin(0), _damageMax(0),
+		_elementalDamage(0), _damageElement(-1), _resistance(0), _resistElement(-1),
+		_hasArmorClass(false), _armorClass(0), _attrBonus(0), _attribute(-1),
+		_effectiveAgainst(0), _spell(-1) {}
+};
+
 class InventoryItems : public Common::Array<XeenItem> {
 protected:
 	Character *_character;
@@ -186,6 +221,11 @@ protected:
 	 * Returns a text string listing all the stats/attributes of a given item
 	 */
 	virtual Common::String getAttributes(XeenItem &item, const Common::String &classes) = 0;
+
+	/**
+	 * Formats details as the ITEM_DETAILS text of the identify window
+	 */
+	static Common::String formatDetails(const ItemDetails &d, const Common::String &classes);
 
 	/**
 	 * Capitalizes a passed description string that includes embedded formatting for the Items dialog
@@ -218,6 +258,16 @@ public:
 	 * @param suppressError	If true, no dialog is shown if the item doesn't pass restrictions
 	 */
 	bool passRestrictions(int itemId, bool suppressError = false) const;
+
+	/**
+	 * Return whether a character class may use the given item of this category
+	 */
+	bool classCanUse(int charClass, int itemId) const;
+
+	/**
+	 * Returns the item's details as numbers (what identifying shows)
+	 */
+	virtual void getDetails(const XeenItem &item, ItemDetails &details) = 0;
 
 	/**
 	 * Return the bare name of a given inventory item
@@ -269,6 +319,7 @@ protected:
 	 * Returns a text string listing all the stats/attributes of a given item
 	 */
 	Common::String getAttributes(XeenItem &item, const Common::String &classes) override;
+	void getDetails(const XeenItem &item, ItemDetails &details) override;
 public:
 	WeaponItems(Character *character) : InventoryItems(character, CATEGORY_WEAPON) {
 	}
@@ -303,6 +354,7 @@ protected:
 	 * Returns a text string listing all the stats/attributes of a given item
 	 */
 	Common::String getAttributes(XeenItem &item, const Common::String &classes) override;
+	void getDetails(const XeenItem &item, ItemDetails &details) override;
 public:
 	ArmorItems(Character *character) : InventoryItems(character, CATEGORY_ARMOR) {
 	}
@@ -332,6 +384,7 @@ protected:
 	 * Returns a text string listing all the stats/attributes of a given item
 	 */
 	Common::String getAttributes(XeenItem &item, const Common::String &classes) override;
+	void getDetails(const XeenItem &item, ItemDetails &details) override;
 public:
 	AccessoryItems(Character *character) : InventoryItems(character, CATEGORY_ACCESSORY) {
 	}
@@ -354,6 +407,7 @@ protected:
 	 * Returns a text string listing all the stats/attributes of a given item
 	 */
 	Common::String getAttributes(XeenItem &item, const Common::String &classes) override;
+	void getDetails(const XeenItem &item, ItemDetails &details) override;
 public:
 	MiscItems(Character *character) : InventoryItems(character, CATEGORY_MISC) {
 	}

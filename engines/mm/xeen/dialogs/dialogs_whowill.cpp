@@ -26,6 +26,8 @@
 namespace MM {
 namespace Xeen {
 
+uint WhoWill::_lastChosen = 0;
+
 int WhoWill::show(XeenEngine *vm, int message, int action, bool type) {
 	WhoWill *dlg = new WhoWill(vm);
 	int result = dlg->execute(message, action, type);
@@ -56,6 +58,18 @@ int WhoWill::execute(int message, int action, bool type) {
 		Res.WHO_ACTIONS[message], party._activeParty.size());
 
 	windows[36].open();
+
+	// XeenDS: the portraits pick the character (stylus or D-pad + A)
+	if (_vm->_dualScreen && _vm->_dualScreen->isEnabled()) {
+		for (uint idx = 0; idx < party._activeParty.size(); ++idx)
+			addButton(Common::Rect(Res.CHAR_FACES_X[idx], 150, Res.CHAR_FACES_X[idx] + 32, 182),
+				Common::KEYCODE_F1 + idx);
+		// Start at whoever acted last: doors and chests are usually opened
+		// by the same character
+		if (_lastChosen < party._activeParty.size())
+			_vm->_dualScreen->preferButton(Common::KEYCODE_F1 + _lastChosen);
+	}
+
 	Common::String ttsMessage;
 	windows[36].writeString(msg, false, &ttsMessage);
 	windows[36].update();
@@ -98,6 +112,7 @@ int WhoWill::execute(int message, int action, bool type) {
 				continue;
 
 			scripts._whoWill = _buttonValue;
+			_lastChosen = _buttonValue - 1;
 			break;
 		}
 	}
@@ -106,6 +121,8 @@ int WhoWill::execute(int message, int action, bool type) {
 	_vm->stopTextToSpeech();
 #endif
 	intf._face1State = intf._face2State = 2;
+	if (_vm->_dualScreen)
+		_vm->_dualScreen->preferButton(0);
 	windows[36].close();
 	return _buttonValue;
 }

@@ -22,6 +22,7 @@
 #include "mm/xeen/item.h"
 #include "mm/xeen/resources.h"
 #include "mm/xeen/xeen.h"
+#include "mm/xeen/dual_screen.h"
 #include "mm/xeen/dialogs/dialogs_query.h"
 
 namespace MM {
@@ -54,6 +55,7 @@ void XeenItem::clear() {
 	_material = _id = 0;
 	_state.clear();
 	_frame = 0;
+	_identified = false;
 }
 
 void XeenItem::synchronize(Common::Serializer &s) {
@@ -61,6 +63,10 @@ void XeenItem::synchronize(Common::Serializer &s) {
 	s.syncAsByte(_id);
 	_state.synchronize(s);
 	s.syncAsByte(_frame);
+
+	// Not in the original data: restored from its own save block afterwards
+	if (s.isLoading())
+		_identified = false;
 }
 
 ElementalCategory XeenItem::getElementalCategory() const {
@@ -143,9 +149,7 @@ InventoryItems &InventoryItems::operator=(const InventoryItems &src) {
 	return *this;
 }
 
-bool InventoryItems::passRestrictions(int itemId, bool suppressError) const {
-	CharacterClass charClass = _character->_class;
-
+bool InventoryItems::classCanUse(int charClass, int itemId) const {
 	switch (charClass) {
 	case CLASS_KNIGHT:
 	case CLASS_PALADIN:
@@ -159,16 +163,18 @@ bool InventoryItems::passRestrictions(int itemId, bool suppressError) const {
 	case CLASS_BARBARIAN:
 	case CLASS_DRUID:
 	case CLASS_RANGER:
-	{
-		if (!(Res.ITEM_RESTRICTIONS[itemId + Res.RESTRICTION_OFFSETS[_category]] &
-			(1 << (charClass - CLASS_ARCHER))))
-			return true;
-		break;
-	}
+		return !(Res.ITEM_RESTRICTIONS[itemId + Res.RESTRICTION_OFFSETS[_category]] &
+			(1 << (charClass - CLASS_ARCHER)));
 
 	default:
-		break;
+		return false;
 	}
+}
+
+bool InventoryItems::passRestrictions(int itemId, bool suppressError) const {
+	CharacterClass charClass = _character->_class;
+	if (classCanUse(charClass, itemId))
+		return true;
 
 	Common::String name = _names[itemId];
 	if (!suppressError) {
@@ -190,7 +196,9 @@ Common::String InventoryItems::getIdentifiedDetails(int itemIndex) {
 
 	Common::String classes;
 	for (int charClass = CLASS_KNIGHT; charClass <= CLASS_RANGER; ++charClass) {
-		if (passRestrictions(charClass, true)) {
+		// XeenDS: was passRestrictions(charClass), which checked the character's
+		// own class against the item numbered charClass
+		if (classCanUse(charClass, item._id)) {
 			const char *const name = Res.CLASS_NAMES[charClass];
 			classes += name[0];
 			classes += name[1];
@@ -201,6 +209,50 @@ Common::String InventoryItems::getIdentifiedDetails(int itemIndex) {
 		classes = Res.ALL;
 
 	return getAttributes(item, classes);
+}
+
+Common::String InventoryItems::formatDetails(const ItemDetails &d, const Common::String &classes) {
+	Common::String attrBonus, elemDamage, elemResist, physDamage, toHit, acBonus, specialPower;
+	attrBonus = elemDamage = elemResist = physDamage = toHit = acBonus = specialPower = Res.FIELD_NONE;
+
+	if (d._hasToHit)
+		toHit = Common::String::format("%+d", d._toHit);
+	if (d._hasDamage)
+		physDamage = Common::String::format(Res.DAMAGE_X_TO_Y, d._damageMin, d._damageMax);
+	if (d._elementalDamage > 0)
+		elemDamage = Common::String::format(Res.ELEMENTAL_XY_DAMAGE,
+			d._elementalDamage, Res.ELEMENTAL_NAMES[d._damageElement]);
+	if (d._resistance > 0)
+		elemResist = Common::String::format(Res.ATTR_XY_BONUS, d._resistance,
+			Res.ELEMENTAL_NAMES[d._resistElement]);
+	if (d._hasArmorClass)
+		acBonus = Common::String::format("%+d", d._armorClass);
+	if (d._attribute >= 0)
+		attrBonus = Common::String::format(Res.ATTR_XY_BONUS, d._attrBonus,
+			Res.ATTRIBUTE_NAMES[d._attribute]);
+	if (d._effectiveAgainst)
+		specialPower = Common::String::format(Res.EFFECTIVE_AGAINST, Res.EFFECTIVENESS_NAMES[d._effectiveAgainst]);
+	else if (d._spell >= 0)
+		specialPower = Party::_vm->_spells->_spellNames[d._spell];
+
+	// XeenDS: on a 256-pixel screen the original labels leave too little room
+	// for the values (the class list was cut off), so shorter ones are used
+	static const char *const COMPACT_ITEM_DETAILS =
+		"Classes\t068:\t076%s\n"
+		"To Hit\t068:\t076%s\n"
+		"Damage\t068:\t076%s\n"
+		"Element\t068:\t076%s\n"
+		"Resist\t068:\t076%s\n"
+		"Armor\t068:\t076%s\n"
+		"Bonus\t068:\t076%s\n"
+		"Special\t068:\t076%s";
+	XeenEngine *vm = Party::_vm;
+	const bool compact = vm->_dualScreen && vm->_dualScreen->isEnabled() &&
+		vm->getLanguage() == Common::EN_ANY;
+
+	return Common::String::format(compact ? COMPACT_ITEM_DETAILS : Res.ITEM_DETAILS, classes.c_str(),
+		toHit.c_str(), physDamage.c_str(), elemDamage.c_str(),
+		elemResist.c_str(), acBonus.c_str(), attrBonus.c_str(), specialPower.c_str());
 }
 
 bool InventoryItems::discardItem(int itemIndex) {
@@ -414,9 +466,8 @@ void WeaponItems::enchantItem(int itemIndex, int amount) {
 	}
 }
 
-Common::String WeaponItems::getAttributes(XeenItem &item, const Common::String &classes) {
-	Common::String attrBonus, elemDamage, physDamage, toHit, specialPower;
-	attrBonus = elemDamage = physDamage = toHit = specialPower = Res.FIELD_NONE;
+void WeaponItems::getDetails(const XeenItem &item, ItemDetails &d) {
+	d = ItemDetails();
 
 	// First calculate physical damage
 	int minVal = Res.WEAPON_DAMAGE_BASE[item._id];
@@ -425,36 +476,34 @@ Common::String WeaponItems::getAttributes(XeenItem &item, const Common::String &
 	if (item._material >= 37 && item._material <= 58) {
 		minVal += Res.METAL_DAMAGE[item._material - 37];
 		maxVal += Res.METAL_DAMAGE[item._material - 37];
-		toHit = Common::String::format("%+d", Res.METAL_DAMAGE_PERCENT[item._material - 37]);
+		d._hasToHit = true;
+		d._toHit = Res.METAL_DAMAGE_PERCENT[item._material - 37];
 	}
 
-	physDamage = Common::String::format(Res.DAMAGE_X_TO_Y, minVal, maxVal);
+	d._hasDamage = true;
+	d._damageMin = minVal;
+	d._damageMax = maxVal;
 
 	// Next handle elemental/attribute damage
 	if (item._material < 37) {
 		int damage = Res.ELEMENTAL_DAMAGE[item._material];
 		if (damage > 0) {
-			ElementalCategory elemCategory = item.getElementalCategory();
-			elemDamage = Common::String::format(Res.ELEMENTAL_XY_DAMAGE,
-				damage, Res.ELEMENTAL_NAMES[elemCategory]);
+			d._elementalDamage = damage;
+			d._damageElement = item.getElementalCategory();
 		}
 	} else if (item._material >= 59) {
-		int bonus = Res.ATTRIBUTE_BONUSES[item._material - 59];
-		AttributeCategory attrCategory = item.getAttributeCategory();
-		attrBonus = Common::String::format(Res.ATTR_XY_BONUS, bonus,
-			Res.ATTRIBUTE_NAMES[attrCategory]);
+		d._attrBonus = Res.ATTRIBUTE_BONUSES[item._material - 59];
+		d._attribute = item.getAttributeCategory();
 	}
 
 	// Handle weapon effective against
-	Effectiveness effective = (Effectiveness)item._state._counter;
-	if (effective) {
-		specialPower = Common::String::format(Res.EFFECTIVE_AGAINST, Res.EFFECTIVENESS_NAMES[effective]);
-	}
+	d._effectiveAgainst = item._state._counter;
+}
 
-	return Common::String::format(Res.ITEM_DETAILS, classes.c_str(),
-		toHit.c_str(), physDamage.c_str(), elemDamage.c_str(),
-		Res.FIELD_NONE, Res.FIELD_NONE, attrBonus.c_str(), specialPower.c_str()
-	);
+Common::String WeaponItems::getAttributes(XeenItem &item, const Common::String &classes) {
+	ItemDetails d;
+	getDetails(item, d);
+	return formatDetails(d, classes);
 }
 
 bool WeaponItems::hasElderWeapon() const {
@@ -608,9 +657,8 @@ void ArmorItems::enchantItem(int itemIndex, int amount) {
 	}
 }
 
-Common::String ArmorItems::getAttributes(XeenItem &item, const Common::String &classes) {
-	Common::String elemResist, attrBonus, acBonus;
-	elemResist = attrBonus = acBonus = Res.FIELD_NONE;
+void ArmorItems::getDetails(const XeenItem &item, ItemDetails &d) {
+	d = ItemDetails();
 
 	if (item._material < 36) {
 		int resistance = Res.ELEMENTAL_RESISTANCES[item._material];
@@ -619,25 +667,26 @@ Common::String ArmorItems::getAttributes(XeenItem &item, const Common::String &c
 			while (eCategory < ELEM_MAGIC && Res.ELEMENTAL_CATEGORIES[eCategory] < item._material)
 				++eCategory;
 
-			elemResist = Common::String::format(Res.ATTR_XY_BONUS, resistance,
-				Res.ELEMENTAL_NAMES[eCategory]);
+			d._resistance = resistance;
+			d._resistElement = eCategory;
 		}
 	} else if (item._material >= 59) {
-		int bonus = Res.ATTRIBUTE_BONUSES[item._material - 59];
-		AttributeCategory aCategory = item.getAttributeCategory();
-		attrBonus = Common::String::format(Res.ATTR_XY_BONUS, bonus,
-			Res.ATTRIBUTE_NAMES[aCategory]);
+		d._attrBonus = Res.ATTRIBUTE_BONUSES[item._material - 59];
+		d._attribute = item.getAttributeCategory();
 	}
 
 	int strength = Res.ARMOR_STRENGTHS[item._id];
 	if (item._material >= 37 && item._material <= 58) {
 		strength += Res.METAL_LAC[item._material - 37];
 	}
-	acBonus = Common::String::format("%+d", strength);
+	d._hasArmorClass = true;
+	d._armorClass = strength;
+}
 
-	return Common::String::format(Res.ITEM_DETAILS, classes.c_str(),
-		Res.FIELD_NONE, Res.FIELD_NONE, Res.FIELD_NONE,
-		elemResist.c_str(), acBonus.c_str(), attrBonus.c_str(), Res.FIELD_NONE);
+Common::String ArmorItems::getAttributes(XeenItem &item, const Common::String &classes) {
+	ItemDetails d;
+	getDetails(item, d);
+	return formatDetails(d, classes);
 }
 
 void AccessoryItems::equipItem(int itemIndex) {
@@ -730,9 +779,8 @@ Common::String AccessoryItems::getFullDescription(int itemIndex, int displayNum)
 /*
 * Returns a text string listing all the stats/attributes of a given item
 */
-Common::String AccessoryItems::getAttributes(XeenItem &item, const Common::String &classes) {
-	Common::String elemResist, attrBonus;
-	elemResist = attrBonus = Res.FIELD_NONE;
+void AccessoryItems::getDetails(const XeenItem &item, ItemDetails &d) {
+	d = ItemDetails();
 
 	if (item._material < 36) {
 		int resistance = Res.ELEMENTAL_RESISTANCES[item._material];
@@ -741,19 +789,19 @@ Common::String AccessoryItems::getAttributes(XeenItem &item, const Common::Strin
 			while (eCategory < ELEM_MAGIC && Res.ELEMENTAL_CATEGORIES[eCategory] < item._material)
 				++eCategory;
 
-			elemResist = Common::String::format(Res.ATTR_XY_BONUS, resistance,
-				Res.ELEMENTAL_NAMES[eCategory]);
+			d._resistance = resistance;
+			d._resistElement = eCategory;
 		}
 	} else if (item._material >= 59) {
-		int bonus = Res.ATTRIBUTE_BONUSES[item._material - 59];
-		AttributeCategory aCategory = item.getAttributeCategory();
-		attrBonus = Common::String::format(Res.ATTR_XY_BONUS, bonus,
-			Res.ATTRIBUTE_NAMES[aCategory]);
+		d._attrBonus = Res.ATTRIBUTE_BONUSES[item._material - 59];
+		d._attribute = item.getAttributeCategory();
 	}
+}
 
-	return Common::String::format(Res.ITEM_DETAILS, classes.c_str(),
-		Res.FIELD_NONE, Res.FIELD_NONE, Res.FIELD_NONE,
-		elemResist.c_str(), Res.FIELD_NONE, attrBonus.c_str(), Res.FIELD_NONE);
+Common::String AccessoryItems::getAttributes(XeenItem &item, const Common::String &classes) {
+	ItemDetails d;
+	getDetails(item, d);
+	return formatDetails(d, classes);
 }
 
 /*------------------------------------------------------------------------*/
@@ -788,17 +836,16 @@ Common::String MiscItems::getFullDescription(int itemIndex, int displayNum) {
 	return desc;
 }
 
+void MiscItems::getDetails(const XeenItem &item, ItemDetails &d) {
+	d = ItemDetails();
+	if (item._id)
+		d._spell = Res.MISC_SPELL_INDEX[item._id];
+}
+
 Common::String MiscItems::getAttributes(XeenItem &item, const Common::String &classes) {
-	Common::String specialPower = Res.FIELD_NONE;
-	Spells &spells = *getVm()->_spells;
-
-	if (item._id) {
-		specialPower = spells._spellNames[Res.MISC_SPELL_INDEX[item._id]];
-	}
-
-	return Common::String::format(Res.ITEM_DETAILS, classes.c_str(),
-		Res.FIELD_NONE, Res.FIELD_NONE, Res.FIELD_NONE, Res.FIELD_NONE, Res.FIELD_NONE,
-		Res.FIELD_NONE, specialPower.c_str());
+	ItemDetails d;
+	getDetails(item, d);
+	return formatDetails(d, classes);
 }
 /*------------------------------------------------------------------------*/
 

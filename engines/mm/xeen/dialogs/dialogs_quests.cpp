@@ -21,6 +21,7 @@
 
 #include "common/scummsys.h"
 #include "mm/xeen/dialogs/dialogs_quests.h"
+#include "mm/xeen/dual_screen.h"
 #include "mm/xeen/events.h"
 #include "mm/xeen/party.h"
 #include "mm/xeen/xeen.h"
@@ -38,6 +39,19 @@ enum QuestButtonTTSTextIndex {
 };
 
 #define MAX_DIALOG_LINES 128
+
+/**
+ * XeenDS: on two 256-pixel wide screens the dialog is narrowed to the screen
+ * width, so the notes wrap instead of being cut off at the right edge
+ */
+static const int kCompactLeft = 32;
+static const int kCompactWidth = 256;
+
+static const char *const COMPACT_QUESTS_DIALOG_TEXT =
+	"\r\x2\x3"
+	"c\v021\t014\f37I\fdtems\t054\f37Q\fduests\t108"
+	"\f37A\fduto Notes\t152\f37U\fdp\t184\f37D\fdown"
+	"\t218Exit";
 
 void Quests::show(XeenEngine *vm) {
 	Quests *dlg = new Quests(vm);
@@ -57,8 +71,22 @@ void Quests::execute() {
 	int itemsCount = (g_vm->getGameID() == GType_Swords) ? TOTAL_QUEST_ITEMS_SWORDS : TOTAL_QUEST_ITEMS;
 	const char *title1 = (g_vm->getGameID() == GType_Swords) ? Res.SWORDS_OF_XEEN_LINE : Res.CLOUDS_OF_XEEN_LINE;
 
+	const Common::Rect oldBounds29 = windows[29].getBounds();
+	const Common::Rect oldBounds30 = windows[30].getBounds();
+	// Opened from the (compact) items dialog, the windows are already open: keep their frame
+	_compact = _vm->_dualScreen && _vm->_dualScreen->isEnabled() &&
+		_vm->getLanguage() == Common::EN_ANY &&
+		(!windows[29]._enabled || oldBounds29.width() == kCompactWidth);
+	_compactLeft = windows[29]._enabled ? oldBounds29.left : kCompactLeft;
 	addButtons();
 	loadQuestNotes();
+
+	if (_compact) {
+		windows[29].setBounds(Common::Rect(_compactLeft, oldBounds29.top,
+			_compactLeft + kCompactWidth, oldBounds29.bottom));
+		windows[30].setBounds(Common::Rect(_compactLeft, oldBounds30.top,
+			_compactLeft + kCompactWidth, oldBounds30.bottom));
+	}
 
 	enum { QUEST_ITEMS, CURRENT_QUESTS, AUTO_NOTES } mode = QUEST_ITEMS;
 	bool windowFlag;
@@ -71,7 +99,8 @@ void Quests::execute() {
 	}
 
 	Common::String ttsButtons;
-	windows[29].writeString(Res.QUESTS_DIALOG_TEXT, false, &ttsButtons);
+	windows[29].writeString(_compact ? COMPACT_QUESTS_DIALOG_TEXT : Res.QUESTS_DIALOG_TEXT,
+		false, &ttsButtons);
 #ifdef USE_TTS
 	_vm->stopTextToSpeech();
 	setButtonTexts(ttsButtons);
@@ -282,11 +311,27 @@ void Quests::execute() {
 		windows[30].close();
 		windows[29].close();
 	}
+	if (_compact) {
+		windows[29].setBounds(oldBounds29);
+		windows[30].setBounds(oldBounds30);
+	}
 	_vm->_mode = oldMode;
 }
 
 void Quests::addButtons() {
 	_iconSprites.load("quest.icn");
+
+	if (_compact) {
+		const int dx = _compactLeft - kCompactLeft;
+		// Same buttons, packed into the narrowed dialog (each label is centred at tab = button centre - 32 - 8)
+		addButton(Common::Rect(42 + dx, 109, 66 + dx, 129),   Res.KeyConstants.DialogsQuests.KEY_QUEST_ITEMS, &_iconSprites, kQuestItems);
+		addButton(Common::Rect(82 + dx, 109, 106 + dx, 129),  Res.KeyConstants.DialogsQuests.KEY_CURRENT_QUESTS, &_iconSprites, kQuestCurrentQuests);
+		addButton(Common::Rect(136 + dx, 109, 160 + dx, 129), Res.KeyConstants.DialogsQuests.KEY_AUTO_NOTES, &_iconSprites, kQuestAutoNotes);
+		addButton(Common::Rect(180 + dx, 109, 204 + dx, 129), Common::KEYCODE_UP, &_iconSprites, kQuestUp);
+		addButton(Common::Rect(212 + dx, 109, 236 + dx, 129), Common::KEYCODE_DOWN, &_iconSprites, kQuestDown);
+		addButton(Common::Rect(246 + dx, 109, 270 + dx, 129), Common::KEYCODE_ESCAPE, &_iconSprites, kQuestExit);
+		return;
+	}
 
 	addButton(Common::Rect(12, 109, 36, 129),   Res.KeyConstants.DialogsQuests.KEY_QUEST_ITEMS, &_iconSprites, kQuestItems);
 	addButton(Common::Rect(80, 109, 104, 129),  Res.KeyConstants.DialogsQuests.KEY_CURRENT_QUESTS, &_iconSprites, kQuestCurrentQuests);

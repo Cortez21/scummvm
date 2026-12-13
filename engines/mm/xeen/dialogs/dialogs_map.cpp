@@ -33,6 +33,38 @@ namespace Xeen {
 #define TILE_WIDTH 10
 #define TILE_HEIGHT 8
 
+// XeenDS: Advanced City Map landmarks. Kinds 0-5 are the town services
+// (BANK to TRAINING, the DoTownEvent actions); the rest come from what the
+// game asks "Who will ..." about at a place.
+enum CityIconKind {
+	ICON_WELL = 6, ICON_TEACHER = 7, ICON_MEMBERSHIP = 8, ICON_COUNT = 9
+};
+
+// "Who will ..." verbs (Res.WHO_ACTIONS) that mark a landmark
+enum {
+	WHO_DRINK = 2, WHO_LEARN = 6, WHO_JOIN = 21
+};
+
+// 3x5 glyph rows (bit 2 is the left column) and plate/glyph colours
+static const struct {
+	byte _rows[5];
+	byte _plate, _ink;
+} CITY_ICONS[ICON_COUNT] = {
+	{ { 6, 5, 6, 5, 6 }, 230, 0 },	// B: bank (yellow)
+	{ { 3, 4, 2, 1, 6 }, 186, 1 },	// S: smithy (red)
+	{ { 3, 4, 5, 5, 3 }, 118, 1 },	// G: guild (purple)
+	{ { 7, 2, 2, 2, 7 }, 200, 0 },	// I: inn/tavern (orange)
+	{ { 0, 2, 7, 2, 0 }, 40, 1 },	// +: temple (blue)
+	{ { 7, 2, 2, 2, 2 }, 89, 0 },	// T: training grounds (green)
+	{ { 5, 5, 7, 7, 5 }, 71, 1 },	// W: well (light blue)
+	{ { 4, 4, 4, 4, 7 }, 3, 0 },	// L: skill teacher (white)
+	{ { 5, 7, 7, 5, 5 }, 117, 1 }	// M: guild membership (purple)
+};
+
+// Map view size around its centre cell _pt
+#define VIEW_LEFT (MAP_DIFF - 1)
+#define VIEW_TOP (MAP_DIFF - 1)
+
 void MapDialog::show(XeenEngine *vm) {
 	MapDialog *dlg = new MapDialog(vm);
 	dlg->execute();
@@ -48,6 +80,10 @@ void MapDialog::execute() {
 
 	_pt = party._mazePosition;
 	_globalSprites.load("global.icn");
+
+	// XeenDS: the advanced map applies only to towns; elsewhere, and with the
+	// option off, the map is the original one
+	_cityMap = _vm->_extOptions._advancedCityMap && !map._isOutdoors && isTownMap();
 
 	if (_pt.x < 8 && map.mazeData()._surroundingMazes._west == 0) {
 		_arrowPt.x = _pt.x * 10 + 4;
@@ -75,6 +111,9 @@ void MapDialog::execute() {
 		_arrowPt.y = 69;
 	}
 
+	if (_cityMap)
+		setupCityMap();
+
 	windows[5].open();
 	bool drawFlag = true;
 
@@ -97,6 +136,8 @@ void MapDialog::execute() {
 		windows[5].frame();
 		if (!map._isOutdoors) {
 			map._tileSprites.draw(0, 52, Common::Point(76, 30));
+			if (_cityMap)
+				drawCityOverlay();
 		} else if (_frameEndFlag) {
 			_globalSprites.draw(0, party._mazeDirection + 1,
 				Common::Point(_arrowPt.x + 76, _arrowPt.y + 25));
@@ -117,13 +158,168 @@ void MapDialog::execute() {
 
 		events.ipause5(2);
 		drawFlag = false;
-	} while (!_vm->shouldExit() && !events.isKeyMousePressed());
+
+		if (_cityMap) {
+			// XeenDS: the D-pad scrolls (held, it repeats) and A centres;
+			// any other key or a tap closes the map, like the original
+			events.repeatHeldMoveKey();
+			bool done = false;
+			PendingEvent pe;
+			while (!done && events.getEvent(pe)) {
+				if (pe.isKeyboard()) {
+					done = handleCityKey(pe._keyState);
+				} else {
+					events.debounceMouse();
+					done = true;
+				}
+			}
+			if (done)
+				break;
+		} else if (events.isKeyMousePressed()) {
+			break;
+		}
+	} while (!_vm->shouldExit());
 
 #ifdef USE_TTS
 	_vm->stopTextToSpeech();
 #endif
 	events.clearEvents();
 	windows[5].close();
+}
+
+bool MapDialog::isTownMap() const {
+	const int side = _vm->getGameID() == GType_Swords ? 2 : _vm->_files->_ccNum;
+	const int mazeId = _vm->_party->_mazeId;
+	for (int idx = 0; idx < 5; ++idx) {
+		if (mazeId && Res.TOWN_MAP_NUMBERS[side][idx] == mazeId)
+			return true;
+	}
+
+	return false;
+}
+
+void MapDialog::setupCityMap() {
+	Map &map = *_vm->_map;
+	Party &party = *_vm->_party;
+
+	// A town may span the mazes to its sides (Rivercity is 2x2); maze
+	// lookups reach one maze each way, as the original map does
+	const SurroundingMazes &sides = map.mazeData()._surroundingMazes;
+	_cityBounds = Common::Rect(sides._west ? -MAP_WIDTH : 0, sides._south ? -MAP_HEIGHT : 0,
+		sides._east ? MAP_WIDTH * 2 : MAP_WIDTH, sides._north ? MAP_HEIGHT * 2 : MAP_HEIGHT);
+
+	// The landmarks are in the town's event script, already loaded. Only
+	// those on cells the party has explored are shown: the same cells the
+	// map itself reveals (the original stepped-on flags, no new state)
+	_cityIcons.clear();
+	for (uint idx = 0; idx < map._events.size(); ++idx) {
+		const MazeEvent &evt = map._events[idx];
+		int kind = -1;
+		if (evt._opcode == OP_DoTownEvent && evt._parameters.size() >= 1) {
+			if (evt._parameters[0] <= TRAINING)
+				kind = evt._parameters[0];
+		} else if (evt._opcode == OP_WhoWill && evt._parameters.size() >= 2) {
+			if (evt._parameters[0] == WHO_DRINK && evt._direction == DIR_ALL)
+				kind = ICON_WELL;	// wells and the like, not potions on shelves
+			else if (evt._parameters[0] == WHO_LEARN)
+				kind = ICON_TEACHER;
+			else if (evt._parameters[0] == WHO_JOIN)
+				kind = ICON_MEMBERSHIP;
+		}
+		if (kind < 0 || !_cityBounds.contains(evt._position))
+			continue;
+
+		bool known = false;
+		for (uint i = 0; i < _cityIcons.size() && !known; ++i)
+			known = _cityIcons[i]._x == evt._position.x && _cityIcons[i]._y == evt._position.y;
+		if (known)
+			continue;
+
+		if (map.mazeLookup(evt._position, 0, 0xffff) == INVALID_CELL ||
+				!map.mazeDataCurrent()._steppedOnTiles[evt._position.y & 15][evt._position.x & 15])
+			continue;
+
+		CityIcon icon;
+		icon._x = evt._position.x;
+		icon._y = evt._position.y;
+		icon._kind = kind;
+		_cityIcons.push_back(icon);
+	}
+
+	// Start centred on the party; drawIndoors() never draws its own arrow
+	_pt = party._mazePosition;
+	clampCityView();
+	_arrowPt = Common::Point(-100, -100);
+}
+
+void MapDialog::clampCityView() {
+	_pt.x = CLIP<int16>(_pt.x, _cityBounds.left + VIEW_LEFT, _cityBounds.right - 1 - MAP_DIFF);
+	_pt.y = CLIP<int16>(_pt.y, _cityBounds.top + MAP_DIFF, _cityBounds.bottom - 1 - VIEW_TOP);
+}
+
+void MapDialog::drawCityOverlay() {
+	Party &party = *_vm->_party;
+	Window &win = (*_vm->_windows)[0];
+	const int left = _pt.x - VIEW_LEFT, top = _pt.y + VIEW_TOP;
+
+	for (uint idx = 0; idx < _cityIcons.size(); ++idx) {
+		const CityIcon &icon = _cityIcons[idx];
+		const int xCtr = icon._x - left, yCtr = top - icon._y;
+		if (xCtr < 0 || xCtr >= MAP_SIZE || yCtr < 0 || yCtr >= MAP_SIZE)
+			continue;
+
+		// A 9x8 plate with a black edge on the cell, which shows at the
+		// tile position offset by (5, 4), where the party arrow goes
+		const int x = MAP_XSTART + xCtr * TILE_WIDTH + 5;
+		const int y = MAP_YSTART + yCtr * TILE_HEIGHT + 4;
+		win.fillRect(Common::Rect(x, y, x + 9, y + 8), 0);
+		win.fillRect(Common::Rect(x + 1, y + 1, x + 8, y + 7), CITY_ICONS[icon._kind]._plate);
+		for (int row = 0; row < 5; ++row) {
+			for (int col = 0; col < 3; ++col) {
+				if (CITY_ICONS[icon._kind]._rows[row] & (4 >> col))
+					win.fillRect(Common::Rect(x + 3 + col, y + 1 + row, x + 4 + col, y + 2 + row),
+						CITY_ICONS[icon._kind]._ink);
+			}
+		}
+	}
+
+	// The party arrow, blinking, over the landmarks; none when scrolled away
+	const int xCtr = party._mazePosition.x - left, yCtr = top - party._mazePosition.y;
+	if (_frameEndFlag && xCtr >= 0 && xCtr < MAP_SIZE && yCtr >= 0 && yCtr < MAP_SIZE)
+		_globalSprites.draw(0, party._mazeDirection + 1,
+			Common::Point(MAP_XSTART + xCtr * TILE_WIDTH + 5, MAP_YSTART + yCtr * TILE_HEIGHT + 4));
+}
+
+bool MapDialog::handleCityKey(const Common::KeyState &keyState) {
+	switch (keyState.keycode) {
+	case Common::KEYCODE_UP:
+	case Common::KEYCODE_KP8:
+		++_pt.y;
+		break;
+	case Common::KEYCODE_DOWN:
+	case Common::KEYCODE_KP2:
+		--_pt.y;
+		break;
+	case Common::KEYCODE_LEFT:
+	case Common::KEYCODE_KP4:
+		--_pt.x;
+		break;
+	case Common::KEYCODE_RIGHT:
+	case Common::KEYCODE_KP6:
+		++_pt.x;
+		break;
+	case Common::KEYCODE_SPACE:	// A on the DS
+	case Common::KEYCODE_RETURN:
+	case Common::KEYCODE_KP_ENTER:
+	case Common::KEYCODE_KP5:
+		_pt = _vm->_party->_mazePosition;
+		break;
+	default:
+		return true;
+	}
+
+	clampCityView();
+	return false;
 }
 
 void MapDialog::drawOutdoors() {

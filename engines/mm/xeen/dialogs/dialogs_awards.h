@@ -31,8 +31,10 @@ namespace Xeen {
 class Awards : public ButtonContainer {
 private:
 	SpriteResource _iconSprites;
+	bool _compact;		// XeenDS: narrowed to one 256-pixel screen
+	int _compactLeft;
 private:
-	Awards(XeenEngine *vm) : ButtonContainer(vm) {}
+	Awards(XeenEngine *vm) : ButtonContainer(vm), _compact(false), _compactLeft(0) {}
 
 	/**
 	 * Executes the dialog

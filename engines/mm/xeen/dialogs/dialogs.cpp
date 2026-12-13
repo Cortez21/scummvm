@@ -21,6 +21,7 @@
 
 #include "common/scummsys.h"
 #include "mm/xeen/dialogs/dialogs.h"
+#include "mm/xeen/dual_screen.h"
 #include "mm/xeen/events.h"
 #include "mm/xeen/resources.h"
 #include "mm/xeen/screen.h"
@@ -62,7 +63,12 @@ void ButtonContainer::addPartyButtons(XeenEngine *vm) {
 	}
 }
 
+ButtonContainer::~ButtonContainer() {
+	DualScreen::forgetContainer(this);
+}
+
 bool ButtonContainer::checkEvents(XeenEngine *vm) {
+	DualScreen::noteActiveContainer(this);
 	EventsManager &events = *vm->_events;
 	Party &party = *vm->_party;
 	Windows &windows = *_vm->_windows;

@@ -30,6 +30,24 @@
 namespace MM {
 namespace Xeen {
 
+void Screen::update() {
+	DualScreen *dual = _vm->_dualScreen;
+	if (!dual || !dual->isEnabled()) {
+		Graphics::Screen::update();
+		return;
+	}
+
+	Common::Rect dirty;
+	for (const Common::Rect &r : _dirtyRects) {
+		if (dirty.isEmpty())
+			dirty = r;
+		else
+			dirty.extend(r);
+	}
+	clearDirtyRects();
+	dual->update(rawSurface(), dirty);
+}
+
 Screen::Screen(XeenEngine *vm) : _vm(vm) {
 	_fadeIn = false;
 	create(SCREEN_WIDTH, SCREEN_HEIGHT);
